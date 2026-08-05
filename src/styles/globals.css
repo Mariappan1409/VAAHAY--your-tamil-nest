@@ -1,0 +1,206 @@
+@import "tailwindcss";
+
+/* --------------------------------------------------
+   Color & design tokens (CSS variables)
+-------------------------------------------------- */
+:root {
+  --primary: #2f5d50;
+  --secondary: #d9c7a3;
+  --accent: #b68c3a;
+  --background: #f8f5ef;
+  --text-primary: #1f2937;
+  --text-secondary: #4b5563;
+  --success: #4caf50;
+  --error: #d32f2f;
+  --white: #ffffff;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --shadow-soft: 0 4px 20px rgba(31, 41, 55, 0.06);
+  --shadow-card: 0 8px 30px rgba(31, 41, 55, 0.08);
+  --container-max: 1280px;
+  --section-space: 4.5rem;
+  --section-space-lg: 6rem;
+}
+
+/* --------------------------------------------------
+   Tailwind theme extensions
+-------------------------------------------------- */
+@theme {
+  --color-primary: var(--primary);
+  --color-secondary: var(--secondary);
+  --color-accent: var(--accent);
+  --color-background: var(--background);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-success: var(--success);
+  --color-error: var(--error);
+  --color-white: var(--white);
+
+  --font-hero: "Anton", sans-serif;
+  --font-heading: "Alice", serif;
+  --font-body: "Poppins", sans-serif;
+
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+
+  --shadow-soft: var(--shadow-soft);
+  --shadow-card: var(--shadow-card);
+
+  --container-7xl: var(--container-max);
+
+  --spacing-section: var(--section-space);
+  --spacing-section-lg: var(--section-space-lg);
+}
+
+/* --------------------------------------------------
+   Base / reset
+-------------------------------------------------- */
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  * {
+    margin: 0;
+    padding: 0;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    min-height: 100vh;
+    font-family: var(--font-body);
+    font-size: 1rem;
+    line-height: 1.6;
+    color: var(--text-primary);
+    background-color: var(--background);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: var(--font-heading);
+    color: var(--text-primary);
+    line-height: 1.25;
+    font-weight: 400;
+  }
+
+  p {
+    color: var(--text-secondary);
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
+
+  img,
+  svg {
+    display: block;
+    max-width: 100%;
+  }
+
+  ul,
+  ol {
+    list-style: none;
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--accent) 28%, white);
+    color: var(--text-primary);
+  }
+}
+
+/* --------------------------------------------------
+   Scrollbar
+-------------------------------------------------- */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--background);
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--primary) 45%, white);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--primary);
+}
+
+/* --------------------------------------------------
+   Utilities
+-------------------------------------------------- */
+@layer utilities {
+  .container-vaahay {
+    width: 100%;
+    max-width: var(--container-max);
+    margin-inline: auto;
+    padding-inline: 1rem;
+  }
+
+  @media (min-width: 640px) {
+    .container-vaahay {
+      padding-inline: 1.5rem;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .container-vaahay {
+      padding-inline: 2rem;
+    }
+  }
+
+  .section-spacing {
+    padding-block: var(--section-space);
+  }
+
+  @media (min-width: 1024px) {
+    .section-spacing {
+      padding-block: var(--section-space-lg);
+    }
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  .transition-base {
+    transition: all 0.25s ease;
+  }
+
+  .placeholder-media {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--secondary) 55%, white),
+      color-mix(in srgb, var(--background) 80%, var(--secondary))
+    );
+    color: var(--text-secondary);
+    border-radius: var(--radius-lg);
+  }
+}
