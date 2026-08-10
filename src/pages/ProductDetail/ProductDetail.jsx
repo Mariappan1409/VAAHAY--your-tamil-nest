@@ -1,0 +1,229 @@
+import { useEffect, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { Heart, Star } from 'lucide-react'
+import { Container, PageWrapper } from '../../components/layout'
+import { Alert, LoadingSpinner } from '../../components/common'
+import { Badge, Button, Card } from '../../components/ui'
+import Textarea from '../../components/ui/Textarea'
+import { useCart } from '../../context/CartContext'
+import { useWishlist } from '../../context/WishlistContext'
+import { useAuth } from '../../context/AuthContext'
+import {
+  getCategoryName,
+  getProductById,
+  getProductReviews,
+} from '../../services/productService'
+import { useForm } from '../../hooks/useForm'
+
+function ProductDetail() {
+  const { id } = useParams()
+  const { addItem } = useCart()
+  const { isWishlisted, toggleItem } = useWishlist()
+  const { isAuthenticated } = useAuth()
+  const [product, setProduct] = useState(null)
+  const [reviews, setReviews] = useState([])
+  const [loading, setLoading] = useState(true)
+  const reviewForm = useForm({ rating: '5', comment: '' })
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    Promise.all([getProductById(id), getProductReviews(id)]).then(
+      ([productData, reviewData]) => {
+        if (!active) return
+        setProduct(productData)
+        setReviews(reviewData)
+        setLoading(false)
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [id])
+
+  if (loading) {
+    return (
+      <PageWrapper>
+        <LoadingSpinner label="Loading product" />
+      </PageWrapper>
+    )
+  }
+
+  if (!product) {
+    return (
+      <PageWrapper title="Product not found" narrow>
+        <Button to="/shop">Back to shop</Button>
+      </PageWrapper>
+    )
+  }
+
+  function handleReviewSubmit(event) {
+    event.preventDefault()
+    if (!isAuthenticated) {
+      reviewForm.setError('Please login to leave a review.')
+      return
+    }
+    const entry = {
+      id: `local-${Date.now()}`,
+      user: 'You',
+      rating: Number(reviewForm.values.rating),
+      comment: reviewForm.values.comment,
+      date: new Date().toISOString().slice(0, 10),
+    }
+    setReviews((prev) => [entry, ...prev])
+    reviewForm.setSuccess('Review added locally for this session.')
+    reviewForm.setValues({ rating: '5', comment: '' })
+  }
+
+  return (
+    <section className="section-spacing">
+      <Container>
+        <div className="mb-6 text-sm text-text-secondary">
+          <Link to="/shop" className="hover:text-primary">
+            Shop
+          </Link>
+          <span className="mx-2">/</span>
+          <span>{product.name}</span>
+        </div>
+
+        <div className="grid gap-8 lg:grid-cols-2">
+          <div className="placeholder-media min-h-[360px] shadow-soft">
+            <span>Product visual</span>
+          </div>
+
+          <div>
+            <Badge variant="secondary">{getCategoryName(product.category)}</Badge>
+            <h1 className="mt-3 font-heading text-4xl text-text-primary">
+              {product.name}
+            </h1>
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-text-secondary">
+              <span className="inline-flex items-center gap-1">
+                <Star className="h-4 w-4 fill-accent text-accent" />
+                {product.rating} · {product.reviews} reviews
+              </span>
+            </div>
+
+            <Card className="mt-4 flex items-center justify-between gap-3 p-4" hover={false}>
+              <div>
+                <p className="text-xs uppercase tracking-[0.14em] text-text-secondary">
+                  Sold by
+                </p>
+                <Link
+                  to={`/shop?q=${encodeURIComponent(product.seller)}`}
+                  className="mt-1 block font-heading text-xl text-primary hover:underline"
+                >
+                  {product.seller}
+                </Link>
+                <p className="mt-1 text-xs text-text-secondary">
+                  Store rating {product.vendorRating || product.rating} · Visit store
+                </p>
+              </div>
+              <Button
+                to={`/shop?q=${encodeURIComponent(product.seller)}`}
+                variant="outline"
+                size="sm"
+                className="min-h-11 shrink-0"
+              >
+                Visit store
+              </Button>
+            </Card>
+
+            <div className="mt-4 flex items-baseline gap-3">
+              <p className="text-2xl font-medium text-primary">${product.price}</p>
+              {product.originalPrice ? (
+                <p className="text-base text-text-secondary line-through">
+                  ${product.originalPrice}
+                </p>
+              ) : null}
+              {product.discount ? (
+                <Badge variant="accent">-{product.discount}%</Badge>
+              ) : null}
+            </div>
+            <p className="mt-4 text-sm leading-relaxed text-text-secondary">
+              {product.description}
+            </p>
+
+            <div className="mt-8 flex flex-wrap gap-3">
+              <Button
+                size="lg"
+                variant="secondary"
+                className="min-h-11"
+                disabled={!product.inStock}
+                onClick={() => addItem(product)}
+              >
+                {product.inStock ? 'Add to cart' : 'Sold out'}
+              </Button>
+              <Button
+                size="lg"
+                variant="outline"
+                className="min-h-11"
+                onClick={() => toggleItem(product)}
+              >
+                <Heart
+                  className={`h-4 w-4 ${
+                    isWishlisted(product.id) ? 'fill-accent text-accent' : ''
+                  }`}
+                />
+                Wishlist
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-12 grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">
+          <Card>
+            <h2 className="font-heading text-2xl">Reviews</h2>
+            <div className="mt-5 space-y-4">
+              {reviews.length === 0 && (
+                <p className="text-sm text-text-secondary">No reviews yet.</p>
+              )}
+              {reviews.map((review) => (
+                <div key={review.id} className="border-b border-secondary/40 pb-4 last:border-0">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="font-medium text-text-primary">{review.user}</p>
+                    <p className="text-xs text-text-secondary">{review.date}</p>
+                  </div>
+                  <p className="mt-1 text-sm text-accent">{review.rating} / 5</p>
+                  <p className="mt-2 text-sm text-text-secondary">{review.comment}</p>
+                </div>
+              ))}
+            </div>
+          </Card>
+
+          <Card>
+            <h2 className="font-heading text-2xl">Write a review</h2>
+            <form className="mt-5 space-y-4" onSubmit={handleReviewSubmit}>
+              <Alert variant="error">{reviewForm.error}</Alert>
+              <Alert variant="success">{reviewForm.success}</Alert>
+              <label className="block text-sm font-medium text-text-primary">
+                Rating
+                <select
+                  name="rating"
+                  value={reviewForm.values.rating}
+                  onChange={reviewForm.handleChange}
+                  className="mt-1.5 w-full rounded-lg border border-secondary/70 bg-white px-4 py-2.5 text-sm"
+                >
+                  {[5, 4, 3, 2, 1].map((value) => (
+                    <option key={value} value={value}>
+                      {value} stars
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Textarea
+                label="Comment"
+                name="comment"
+                value={reviewForm.values.comment}
+                onChange={reviewForm.handleChange}
+                required
+              />
+              <Button type="submit">Submit review</Button>
+            </form>
+          </Card>
+        </div>
+      </Container>
+    </section>
+  )
+}
+
+export default ProductDetail

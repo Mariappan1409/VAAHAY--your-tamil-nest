@@ -1,33 +1,38 @@
 import { useState } from 'react'
-import { Link, NavLink } from 'react-router-dom'
-import { Heart, Menu, Search, ShoppingBag, User, X } from 'lucide-react'
+import { Link, NavLink, useNavigate } from 'react-router-dom'
+import { Bell, Heart, Menu, ShoppingBag, User, X } from 'lucide-react'
 import { theme } from '../../styles/theme'
 import Container from './Container'
+import { SearchBar } from '../common'
 import { cn } from '../../utils/cn'
+import { useAuth } from '../../context/AuthContext'
+import { useCart } from '../../context/CartContext'
+import { useWishlist } from '../../context/WishlistContext'
 
 const navLinks = [
-  { label: 'Home', to: '/' },
-  { label: 'Shop', to: '/shop' },
   { label: 'Categories', to: '/categories' },
+  { label: 'Shop', to: '/shop' },
   { label: 'Become Seller', to: '/become-seller' },
-  { label: 'About', to: '/about' },
-  { label: 'Contact', to: '/contact' },
 ]
 
 function Navbar() {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
+  const navigate = useNavigate()
+  const { isAuthenticated, user, logout } = useAuth()
+  const { count: cartCount } = useCart()
+  const { count: wishlistCount } = useWishlist()
 
   const linkClassName = ({ isActive }) =>
     cn(
-      'text-sm font-medium transition-colors duration-200',
+      'inline-flex min-h-11 items-center text-sm font-medium transition-colors duration-200',
       isActive ? 'text-primary' : 'text-text-secondary hover:text-primary',
     )
 
   return (
     <header className="sticky top-0 z-50 border-b border-secondary/40 bg-background/95 backdrop-blur-md">
       <Container>
-        <div className="flex h-16 items-center justify-between gap-4 lg:h-20">
-          {/* Logo */}
+        {/* Row 1: brand + search + actions */}
+        <div className="flex items-center gap-3 py-3 lg:gap-5">
           <Link
             to="/"
             className="shrink-0"
@@ -36,41 +41,55 @@ function Navbar() {
             <span className="font-heading text-2xl tracking-wide text-primary sm:text-[1.75rem]">
               {theme.brand.name}
             </span>
-            <span className="mt-0.5 block text-[10px] font-medium uppercase tracking-[0.16em] text-text-secondary sm:text-xs">
+            <span className="mt-0.5 hidden text-[10px] font-medium uppercase tracking-[0.16em] text-text-secondary sm:block sm:text-xs">
               {theme.brand.tagline}
             </span>
           </Link>
 
-          {/* Desktop nav */}
-          <nav
-            className="hidden items-center gap-6 xl:gap-8 lg:flex"
-            aria-label="Primary"
-          >
-            {navLinks.map((link) => (
-              <NavLink key={link.to} to={link.to} className={linkClassName} end={link.to === '/'}>
-                {link.label}
-              </NavLink>
-            ))}
-          </nav>
+          {/* Desktop / tablet search — highly visible */}
+          <div className="mx-auto hidden min-w-0 flex-1 md:block md:max-w-xl lg:max-w-2xl xl:max-w-3xl">
+            <SearchBar />
+          </div>
 
-          {/* Actions */}
-          <div className="flex items-center gap-1 sm:gap-2">
-            <IconButton label="Search">
-              <Search className="h-5 w-5" />
-            </IconButton>
-            <IconButton label="Wishlist" className="hidden sm:inline-flex">
+          <div className="ml-auto flex items-center gap-0.5 sm:gap-1">
+            <nav className="mr-1 hidden items-center gap-4 xl:gap-5 lg:flex" aria-label="Primary">
+              {navLinks.map((link) => (
+                <NavLink key={link.to} to={link.to} className={linkClassName}>
+                  {link.label}
+                </NavLink>
+              ))}
+            </nav>
+
+            <IconLink to="/wishlist" label="Wishlist" className="hidden sm:inline-flex">
               <Heart className="h-5 w-5" />
-            </IconButton>
-            <IconButton label="Cart">
+              {wishlistCount > 0 && <CountBadge value={wishlistCount} />}
+            </IconLink>
+
+            <IconLink to="/cart" label="Cart">
               <ShoppingBag className="h-5 w-5" />
-            </IconButton>
-            <IconButton label="Profile" className="hidden sm:inline-flex">
+              {cartCount > 0 && <CountBadge value={cartCount} />}
+            </IconLink>
+
+            {isAuthenticated && user?.role === 'customer' && (
+              <IconLink
+                to="/notifications"
+                label="Notifications"
+                className="hidden sm:inline-flex"
+              >
+                <Bell className="h-5 w-5" />
+              </IconLink>
+            )}
+
+            <IconLink
+              to={isAuthenticated ? '/profile' : '/login'}
+              label="Profile"
+            >
               <User className="h-5 w-5" />
-            </IconButton>
+            </IconLink>
 
             <button
               type="button"
-              className="inline-flex items-center justify-center rounded-lg p-2 text-text-primary transition-colors hover:bg-secondary/40 lg:hidden"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-text-primary transition-colors hover:bg-secondary/40 lg:hidden"
               aria-expanded={isMenuOpen}
               aria-controls="mobile-nav"
               aria-label={isMenuOpen ? 'Close menu' : 'Open menu'}
@@ -80,34 +99,71 @@ function Navbar() {
             </button>
           </div>
         </div>
+
+        {/* Mobile search — always visible under brand row */}
+        <div className="pb-3 md:hidden">
+          <SearchBar onNavigate={() => setIsMenuOpen(false)} />
+        </div>
       </Container>
 
-      {/* Mobile menu */}
       {isMenuOpen && (
         <div
           id="mobile-nav"
           className="border-t border-secondary/40 bg-background lg:hidden"
         >
           <Container>
-            <nav className="flex flex-col gap-1 py-4" aria-label="Mobile">
+            <nav className="flex flex-col gap-1 py-3" aria-label="Mobile">
+              <NavLink
+                to="/"
+                className="rounded-lg px-3 py-3 text-sm font-medium text-text-secondary"
+                onClick={() => setIsMenuOpen(false)}
+              >
+                Home
+              </NavLink>
               {navLinks.map((link) => (
                 <NavLink
                   key={link.to}
                   to={link.to}
                   className={({ isActive }) =>
                     cn(
-                      'rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
+                      'rounded-lg px-3 py-3 text-sm font-medium transition-colors',
                       isActive
                         ? 'bg-primary/5 text-primary'
                         : 'text-text-secondary hover:bg-secondary/30 hover:text-primary',
                     )
                   }
-                  end={link.to === '/'}
                   onClick={() => setIsMenuOpen(false)}
                 >
                   {link.label}
                 </NavLink>
               ))}
+              <NavLink
+                to="/wishlist"
+                className="rounded-lg px-3 py-3 text-sm font-medium text-text-secondary sm:hidden"
+                onClick={() => setIsMenuOpen(false)}
+              >
+                Wishlist
+              </NavLink>
+              <NavLink
+                to={isAuthenticated ? '/profile' : '/login'}
+                className="rounded-lg px-3 py-3 text-sm font-medium text-text-secondary"
+                onClick={() => setIsMenuOpen(false)}
+              >
+                {isAuthenticated ? 'Profile' : 'Login'}
+              </NavLink>
+              {isAuthenticated && (
+                <button
+                  type="button"
+                  className="rounded-lg px-3 py-3 text-left text-sm font-medium text-error"
+                  onClick={() => {
+                    logout()
+                    setIsMenuOpen(false)
+                    navigate('/')
+                  }}
+                >
+                  Logout
+                </button>
+              )}
             </nav>
           </Container>
         </div>
@@ -116,18 +172,26 @@ function Navbar() {
   )
 }
 
-function IconButton({ children, label, className = '' }) {
+function IconLink({ children, label, to, className = '' }) {
   return (
-    <button
-      type="button"
+    <Link
+      to={to}
       aria-label={label}
       className={cn(
-        'inline-flex items-center justify-center rounded-lg p-2 text-text-primary transition-colors duration-200 hover:bg-secondary/40 hover:text-primary',
+        'relative inline-flex h-11 w-11 items-center justify-center rounded-lg text-text-primary transition-colors duration-200 hover:bg-secondary/40 hover:text-primary',
         className,
       )}
     >
       {children}
-    </button>
+    </Link>
+  )
+}
+
+function CountBadge({ value }) {
+  return (
+    <span className="absolute right-1 top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-medium text-white">
+      {value}
+    </span>
   )
 }
 

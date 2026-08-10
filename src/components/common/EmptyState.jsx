@@ -8,6 +8,7 @@ function EmptyState({
   description = 'Content will appear here once available.',
   actionLabel,
   onAction,
+  actionTo,
   className = '',
 }) {
   return (
@@ -22,8 +23,12 @@ function EmptyState({
       </div>
       <h3 className="font-heading text-2xl text-text-primary">{title}</h3>
       <p className="mt-2 max-w-md text-sm text-text-secondary">{description}</p>
-      {actionLabel && onAction && (
-        <Button className="mt-6" onClick={onAction}>
+      {actionLabel && (onAction || actionTo) && (
+        <Button
+          className="mt-6"
+          to={actionTo}
+          onClick={onAction}
+        >
           {actionLabel}
         </Button>
       )}

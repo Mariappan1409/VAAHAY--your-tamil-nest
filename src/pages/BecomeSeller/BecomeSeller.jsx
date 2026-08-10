@@ -3,16 +3,16 @@ import { Button, Card } from '../../components/ui'
 
 const steps = [
   {
-    title: 'Create your storefront',
-    description: 'Set up a clean brand presence that feels premium from day one.',
+    title: 'Create seller account',
+    description: 'Register with your contact details and secure credentials.',
   },
   {
-    title: 'List your products',
-    description: 'Share artisan stories, details, and imagery that convert with calm clarity.',
+    title: 'Add business details',
+    description: 'Share your brand name, category, tax ID, and address.',
   },
   {
-    title: 'Reach global shoppers',
-    description: 'Connect with customers looking for authentic, well-made Tamil goods.',
+    title: 'Upload KYC documents',
+    description: 'Submit ID, address, and bank proofs for approval review.',
   },
 ]
 
@@ -20,19 +20,24 @@ function BecomeSeller() {
   return (
     <PageWrapper
       title="Become a Seller"
-      description="Partner with VAAHAY and present your craft to a modern global audience."
+      description="Join VAAHAY and present your craft to a modern global audience."
     >
       <div className="mb-10 overflow-hidden rounded-lg bg-primary px-6 py-10 text-white sm:px-10">
         <h2 className="font-hero text-3xl uppercase tracking-wide sm:text-4xl">
           Built for makers
         </h2>
         <p className="mt-3 max-w-2xl text-sm text-white/85 sm:text-base">
-          This page is a structural placeholder. Seller onboarding and dashboards
-          will be introduced in future phases.
+          Complete registration, business details, and KYC to submit your seller
+          application for approval.
         </p>
-        <Button className="mt-6" size="lg">
-          Apply as Seller
-        </Button>
+        <div className="mt-6 flex flex-wrap gap-3">
+          <Button to="/seller/register" size="lg">
+            Start seller registration
+          </Button>
+          <Button to="/seller/login" size="lg" variant="outline" className="border-white/30 text-white hover:bg-white/10 hover:text-white">
+            Seller login
+          </Button>
+        </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-3">

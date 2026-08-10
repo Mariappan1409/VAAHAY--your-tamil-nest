@@ -1,0 +1,105 @@
+import { useEffect, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { PageWrapper } from '../../components/layout'
+import { LoadingSpinner } from '../../components/common'
+import { Badge, Button, Card } from '../../components/ui'
+import { useAuth } from '../../context/AuthContext'
+import { getOrderById } from '../../services/orderService'
+
+function OrderTracking() {
+  const { orderId } = useParams()
+  const { user } = useAuth()
+  const [order, setOrder] = useState(null)
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    getOrderById(user.id, orderId).then((data) => {
+      setOrder(data)
+      setLoading(false)
+    })
+  }, [user.id, orderId])
+
+  if (loading) {
+    return (
+      <PageWrapper>
+        <LoadingSpinner label="Loading order" />
+      </PageWrapper>
+    )
+  }
+
+  if (!order) {
+    return (
+      <PageWrapper title="Order not found" narrow>
+        <Button to="/orders">Back to orders</Button>
+      </PageWrapper>
+    )
+  }
+
+  return (
+    <PageWrapper
+      title="Order tracking"
+      description={`Tracking details for ${order.id}`}
+    >
+      <div className="mb-4">
+        <Link to="/orders" className="text-sm text-primary hover:underline">
+          Back to order history
+        </Link>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">
+        <Card>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-heading text-2xl">Shipment progress</h2>
+            <Badge variant="accent">{order.status}</Badge>
+          </div>
+          <ol className="mt-6 space-y-4">
+            {order.trackingSteps.map((step) => (
+              <li key={step.label} className="flex gap-3">
+                <span
+                  className={`mt-1 h-3 w-3 rounded-full ${
+                    step.completed ? 'bg-success' : 'bg-secondary'
+                  }`}
+                />
+                <div>
+                  <p className="text-sm font-medium text-text-primary">
+                    {step.label}
+                  </p>
+                  <p className="text-xs text-text-secondary">
+                    {step.at
+                      ? new Date(step.at).toLocaleString()
+                      : 'Pending'}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </Card>
+
+        <Card>
+          <h2 className="font-heading text-2xl">Order summary</h2>
+          <div className="mt-4 space-y-3">
+            {order.items.map((item) => (
+              <div key={item.id} className="flex justify-between text-sm">
+                <span className="text-text-secondary">
+                  {item.name} × {item.quantity}
+                </span>
+                <span>${(item.price * item.quantity).toFixed(2)}</span>
+              </div>
+            ))}
+          </div>
+          <div className="mt-4 border-t border-secondary/40 pt-4 text-sm">
+            <p>
+              <span className="font-medium text-text-primary">Ship to:</span>{' '}
+              {order.address?.line1}, {order.address?.city}
+            </p>
+            <p className="mt-2 font-medium text-primary">
+              Total: ${order.total.toFixed(2)}
+            </p>
+          </div>
+        </Card>
+      </div>
+    </PageWrapper>
+  )
+}
+
+export default OrderTracking
