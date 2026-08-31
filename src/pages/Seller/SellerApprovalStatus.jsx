@@ -13,12 +13,23 @@ const statusCopy = {
     label: 'Approved',
     variant: 'success',
     message:
-      'Your seller account is approved. A full seller dashboard will arrive in a later phase.',
+      'Your seller account is approved. You can access your Vendor Dashboard.',
   },
   rejected: {
     label: 'Rejected',
     variant: 'error',
     message: 'Your application needs updates. Please contact support for next steps.',
+  },
+  suspended: {
+    label: 'Suspended',
+    variant: 'error',
+    message:
+      'Your seller account is suspended. Contact VAAHAY support for assistance.',
+  },
+  blocked: {
+    label: 'Blocked',
+    variant: 'error',
+    message: 'Your seller account is blocked and cannot access the vendor panel.',
   },
 }
 
@@ -57,6 +68,9 @@ function SellerApprovalStatus() {
         </div>
 
         <div className="flex flex-wrap gap-3">
+          {status === 'approved' && (
+            <Button to="/vendor">Open Vendor Dashboard</Button>
+          )}
           <Button to="/become-seller" variant="outline">
             Back to become seller
           </Button>

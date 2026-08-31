@@ -1,5 +1,7 @@
 {
   "projects": {
     "default": "vaahay-your-tamil-nest"
-  }
+  },
+  "targets": {},
+  "etags": {}
 }

@@ -2,7 +2,7 @@ import { Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { LoadingSpinner } from '../components/common'
 
-function ProtectedRoute({ children, roles }) {
+function ProtectedRoute({ children, roles, requireSellerApproved = false }) {
   const { user, loading, isAuthenticated } = useAuth()
   const location = useLocation()
 
@@ -22,6 +22,10 @@ function ProtectedRoute({ children, roles }) {
 
   if (roles?.length && !roles.includes(user.role)) {
     return <Navigate to="/" replace />
+  }
+
+  if (requireSellerApproved && user.role === 'seller' && user.sellerStatus !== 'approved') {
+    return <Navigate to="/seller/status" replace />
   }
 
   return children

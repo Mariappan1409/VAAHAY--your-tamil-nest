@@ -21,9 +21,7 @@ function SellerLogin() {
         expectedRole: 'seller',
       })
       navigate(
-        session.sellerStatus === 'approved'
-          ? '/seller/status'
-          : '/seller/status',
+        session.sellerStatus === 'approved' ? '/vendor' : '/seller/status',
       )
     } catch (error) {
       form.setError(error.message)
@@ -35,7 +33,7 @@ function SellerLogin() {
   return (
     <PageWrapper
       title="Seller login"
-      description="Access your seller account and application status."
+      description="Access your vendor panel and manage your VAAHAY store."
       narrow
     >
       <Card>

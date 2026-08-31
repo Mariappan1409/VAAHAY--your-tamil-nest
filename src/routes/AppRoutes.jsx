@@ -1,5 +1,5 @@
 import { Routes, Route, Navigate } from 'react-router-dom'
-import { AdminLayout, MainLayout } from '../components/layout'
+import { AdminLayout, MainLayout, VendorLayout } from '../components/layout'
 import ProtectedRoute from './ProtectedRoute'
 
 import Home from '../pages/Home'
@@ -58,6 +58,22 @@ import {
   Reports,
   Settings,
 } from '../pages/Admin'
+import {
+  Dashboard as VendorDashboard,
+  Store as VendorStore,
+  Products as VendorProducts,
+  Inventory as VendorInventory,
+  Orders as VendorOrders,
+  OrderDetail as VendorOrderDetail,
+  Customers as VendorCustomers,
+  Reviews as VendorReviews,
+  Coupons as VendorCoupons,
+  Analytics as VendorAnalytics,
+  Earnings as VendorEarnings,
+  Payouts as VendorPayouts,
+  Notifications as VendorNotifications,
+  Settings as VendorSettings,
+} from '../pages/Vendor'
 
 function AppRoutes() {
   return (
@@ -188,6 +204,32 @@ function AppRoutes() {
         <Route path="notifications" element={<AdminNotifications />} />
         <Route path="reports" element={<Reports />} />
         <Route path="settings" element={<Settings />} />
+      </Route>
+
+      {/* Vendor (seller) panel — NOT Super Admin */}
+      <Route
+        path="/vendor"
+        element={
+          <ProtectedRoute roles={['seller']} requireSellerApproved>
+            <VendorLayout />
+          </ProtectedRoute>
+        }
+      >
+        <Route index element={<VendorDashboard />} />
+        <Route path="dashboard" element={<Navigate to="/vendor" replace />} />
+        <Route path="store" element={<VendorStore />} />
+        <Route path="products" element={<VendorProducts />} />
+        <Route path="inventory" element={<VendorInventory />} />
+        <Route path="orders" element={<VendorOrders />} />
+        <Route path="orders/:orderId" element={<VendorOrderDetail />} />
+        <Route path="customers" element={<VendorCustomers />} />
+        <Route path="reviews" element={<VendorReviews />} />
+        <Route path="coupons" element={<VendorCoupons />} />
+        <Route path="analytics" element={<VendorAnalytics />} />
+        <Route path="earnings" element={<VendorEarnings />} />
+        <Route path="payouts" element={<VendorPayouts />} />
+        <Route path="notifications" element={<VendorNotifications />} />
+        <Route path="settings" element={<VendorSettings />} />
       </Route>
     </Routes>
   )

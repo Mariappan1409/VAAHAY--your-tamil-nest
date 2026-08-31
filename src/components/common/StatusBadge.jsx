@@ -7,9 +7,14 @@ const map = {
   paid: 'success',
   delivered: 'success',
   visible: 'success',
+  in_stock: 'success',
+  placed: 'accent',
   pending: 'accent',
   pending_review: 'accent',
   under_review: 'accent',
+  requested: 'accent',
+  low_stock: 'accent',
+  packed: 'secondary',
   processing: 'secondary',
   confirmed: 'primary',
   shipped: 'primary',
@@ -22,9 +27,11 @@ const map = {
   cancelled: 'error',
   refunded: 'error',
   returned: 'error',
+  return_requested: 'accent',
   flagged: 'error',
   hidden: 'error',
   out_of_stock: 'error',
+  blocked: 'error',
 }
 
 function StatusBadge({ status = '' }) {
