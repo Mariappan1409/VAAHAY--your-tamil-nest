@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   Bell,
@@ -9,14 +9,28 @@ import {
   UserRound,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
-import { adminNotifications } from '../../data/admin'
+import { getAdminNotifications } from '../../services/adminService'
 import { cn } from '../../utils/cn'
 
 function AdminHeader({ title, onMenuClick }) {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
   const [profileOpen, setProfileOpen] = useState(false)
-  const unread = adminNotifications.filter((n) => n.unread).length
+  const [unread, setUnread] = useState(0)
+
+  useEffect(() => {
+    let cancelled = false
+    getAdminNotifications()
+      .then((r) => {
+        if (!cancelled) setUnread(r.unreadCount || 0)
+      })
+      .catch(() => {
+        if (!cancelled) setUnread(0)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   return (
     <header className="sticky top-0 z-30 border-b border-secondary/40 bg-[#F8F5EF]/95 backdrop-blur">

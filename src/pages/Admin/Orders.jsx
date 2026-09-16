@@ -1,108 +1,262 @@
-import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { Button, Card, Input } from '../../components/ui'
-import { AdminTable, StatusBadge } from '../../components/common'
-import { formatINR, orders as orderData } from '../../data/admin'
+import { useState, useEffect } from 'react'
+import { useAuth } from '../../context/AuthContext'
+import {
+  getAdminOrders,
+  updateOrderItemStatus,
+} from '../../services/adminService'
+import {
+  Button,
+  Card,
+  Input,
+  Select,
+} from '../../components/ui'
+import {
+  AdminTable,
+  StatusBadge,
+  LoadingSpinner,
+} from '../../components/common'
 
-function Orders() {
-  const [query, setQuery] = useState('')
-  const [status, setStatus] = useState('all')
-  const [payment, setPayment] = useState('all')
+const STATUS_OPTIONS = [
+  { value: '', label: 'All statuses' },
+  { value: 'PLACED', label: 'Placed' },
+  { value: 'CONFIRMED', label: 'Confirmed' },
+  { value: 'PROCESSING', label: 'Processing' },
+  { value: 'PACKED', label: 'Packed' },
+  { value: 'SHIPPED', label: 'Shipped' },
+  { value: 'DELIVERED', label: 'Delivered' },
+  { value: 'CANCELLED', label: 'Cancelled' },
+  { value: 'REFUNDED', label: 'Refunded' },
+]
 
-  const filtered = useMemo(() => {
-    return orderData.filter((o) => {
-      const q = query.toLowerCase()
-      const matchQ =
-        !q ||
-        o.id.toLowerCase().includes(q) ||
-        o.customer.toLowerCase().includes(q) ||
-        o.vendor.toLowerCase().includes(q)
-      const matchS = status === 'all' || o.status === status
-      const matchP = payment === 'all' || o.payment === payment
-      return matchQ && matchS && matchP
-    })
-  }, [query, status, payment])
+const NEXT = {
+  PLACED: 'CONFIRMED',
+  CONFIRMED: 'PROCESSING',
+  PROCESSING: 'PACKED',
+  PACKED: 'SHIPPED',
+  SHIPPED: 'DELIVERED',
+}
+
+function AdminOrders() {
+  const { user } = useAuth()
+  const [orders, setOrders] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [filter, setFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [selectedOrder, setSelectedOrder] = useState(null)
+  const [actionLoading, setActionLoading] = useState(false)
+
+  async function load() {
+    setLoading(true)
+    try {
+      const data = await getAdminOrders({ search: filter, status: statusFilter })
+      setOrders(data.items || data || [])
+    } catch {
+      setOrders([])
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!user) return
+    load()
+  }, [user, filter, statusFilter])
+
+  async function handleItemAdvance(order, item) {
+    const next = NEXT[item.status || 'PLACED']
+    if (!next || !item.can_process) return
+    setActionLoading(true)
+    try {
+      await updateOrderItemStatus(order.id, item.id, next)
+      await load()
+      setSelectedOrder((prev) => {
+        if (!prev || prev.id !== order.id) return prev
+        const updated = (orders.find((o) => o.id === order.id) || prev)
+        return updated
+      })
+      // refresh selected from latest list after load
+      const refreshed = await getAdminOrders({ search: filter, status: statusFilter })
+      const hit = (refreshed.items || []).find((o) => o.id === order.id)
+      if (hit) setSelectedOrder(hit)
+    } catch (err) {
+      alert(err.message || 'Failed to update item')
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-20">
+        <LoadingSpinner label="Loading orders" />
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-4">
-      <Card className="grid gap-3 p-4 md:grid-cols-4" hover={false}>
+      <Card className="flex flex-wrap gap-3 p-4" hover={false}>
         <Input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search order, customer, vendor"
-          containerClassName="md:col-span-2"
+          placeholder="Search order number…"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          className="w-64"
         />
-        <select
-          value={status}
-          onChange={(e) => setStatus(e.target.value)}
-          className="h-11 rounded-lg border border-secondary/70 bg-white px-3 text-sm"
+        <Select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          containerClassName="w-48"
         >
-          <option value="all">All order statuses</option>
-          {['Pending', 'Processing', 'Shipped', 'Delivered', 'Refunded'].map((s) => (
-            <option key={s} value={s}>
-              {s}
+          {STATUS_OPTIONS.map((s) => (
+            <option key={s.value || 'all'} value={s.value}>
+              {s.label}
             </option>
           ))}
-        </select>
-        <select
-          value={payment}
-          onChange={(e) => setPayment(e.target.value)}
-          className="h-11 rounded-lg border border-secondary/70 bg-white px-3 text-sm"
-        >
-          <option value="all">All payments</option>
-          <option value="Paid">Paid</option>
-          <option value="Pending">Pending</option>
-          <option value="Refunded">Refunded</option>
-        </select>
+        </Select>
       </Card>
 
       <AdminTable
-        rows={filtered}
-        emptyMessage="No orders match your filters."
+        rows={orders.map((o) => ({
+          id: o.id,
+          orderNumber: o.order_number,
+          customer: o.customer?.full_name || o.customer?.phone || '—',
+          customerEmail: o.customer?.phone || '',
+          vendor: o.vendor?.store_name || (o.vendors || []).join(', ') || '—',
+          amount: o.total,
+          status: o.status,
+          paymentMethod: o.payment_method,
+          paymentStatus: o.payment_status,
+          date: new Date(o.created_at).toLocaleDateString('en-IN'),
+          items: o.order_items?.length || 0,
+          raw: o,
+          subtotal: o.subtotal,
+          shipping: o.shipping,
+          commission: o.commission_amount,
+          vendorEarnings: o.vendor_earnings,
+          platformEarnings: o.platform_earnings,
+        }))}
         columns={[
           {
-            key: 'id',
-            label: 'Order ID',
+            key: 'orderNumber',
+            label: 'Order #',
             render: (r) => (
-              <Link to={`/admin/orders/${r.id}`} className="font-medium text-primary hover:underline">
-                {r.id}
-              </Link>
+              <button
+                type="button"
+                onClick={() => setSelectedOrder(r.raw)}
+                className="font-medium text-primary hover:underline"
+              >
+                {r.orderNumber || r.id?.slice(0, 8)}
+              </button>
             ),
           },
           { key: 'customer', label: 'Customer' },
-          { key: 'vendor', label: 'Vendor' },
-          { key: 'productsCount', label: 'Items' },
-          { key: 'amount', label: 'Total', render: (r) => formatINR(r.amount) },
-          { key: 'payment', label: 'Payment', render: (r) => <StatusBadge status={r.payment} /> },
-          { key: 'status', label: 'Status', render: (r) => <StatusBadge status={r.status} /> },
-          { key: 'date', label: 'Date' },
           {
-            key: 'actions',
-            label: 'Actions',
-            render: (r) => (
-              <Button to={`/admin/orders/${r.id}`} size="sm" variant="outline">
-                View
-              </Button>
-            ),
+            key: 'amount',
+            label: 'Amount',
+            render: (r) => `₹${Number(r.amount).toLocaleString('en-IN')}`,
           },
+          { key: 'vendor', label: 'Vendor / Owner' },
+          { key: 'items', label: 'Items' },
+          {
+            key: 'paymentStatus',
+            label: 'Payment',
+            render: (r) => <StatusBadge status={r.paymentStatus || 'PENDING'} />,
+          },
+          {
+            key: 'status',
+            label: 'Order status',
+            render: (r) => <StatusBadge status={r.status} />,
+          },
+          { key: 'date', label: 'Date' },
         ]}
         renderMobile={(r) => (
           <Card className="p-3" hover={false}>
-            <div className="flex justify-between gap-2">
-              <Link to={`/admin/orders/${r.id}`} className="font-medium text-primary">
-                {r.id}
-              </Link>
-              <StatusBadge status={r.status} />
-            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedOrder(r.raw)}
+              className="font-medium text-primary"
+            >
+              {r.orderNumber || r.id?.slice(0, 8)}
+            </button>
             <p className="mt-1 text-sm text-text-secondary">
-              {r.customer} · {r.vendor}
+              {r.customer} · {r.date} · {r.items} item(s)
             </p>
-            <p className="mt-1 text-sm font-medium">{formatINR(r.amount)}</p>
+            <p className="mt-1 text-sm font-medium">
+              ₹{Number(r.amount).toLocaleString('en-IN')}
+            </p>
           </Card>
         )}
       />
+
+      {selectedOrder && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-text-primary/40 p-4 sm:items-center">
+          <button
+            type="button"
+            className="absolute inset-0 cursor-default"
+            onClick={() => setSelectedOrder(null)}
+          />
+          <Card className="relative z-10 w-full max-w-lg max-h-[80vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-heading text-xl">
+                  Order {selectedOrder.order_number || selectedOrder.id?.slice(0, 8)}
+                </h3>
+                <p className="text-xs text-text-secondary">
+                  {selectedOrder.customer?.full_name || '—'} ·{' '}
+                  <StatusBadge status={selectedOrder.status} />
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedOrder(null)}
+                className="text-text-secondary hover:text-text-primary"
+              >
+                ✕
+              </button>
+            </div>
+
+            <ul className="mt-4 space-y-3 text-sm">
+              {(selectedOrder.order_items || []).map((item) => (
+                <li
+                  key={item.id}
+                  className="rounded-lg border border-secondary/40 px-3 py-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-medium">{item.product_name}</p>
+                      <p className="text-xs text-text-secondary">
+                        Owner:{' '}
+                        {item.is_platform_owned
+                          ? 'VAAHAY'
+                          : item.vendors?.store_name || item.vendor?.store_name || 'Vendor'}{' '}
+                        · Qty {item.quantity} · ₹
+                        {Number(item.subtotal).toLocaleString('en-IN')}
+                      </p>
+                      <div className="mt-1">
+                        <StatusBadge status={item.status || 'PLACED'} />
+                      </div>
+                    </div>
+                    {item.can_process && NEXT[item.status || 'PLACED'] ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={actionLoading}
+                        onClick={() => handleItemAdvance(selectedOrder, item)}
+                      >
+                        Mark {NEXT[item.status || 'PLACED']}
+                      </Button>
+                    ) : (
+                      <span className="text-xs text-text-secondary">View only</span>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </div>
+      )}
     </div>
   )
 }
 
-export default Orders
+export default AdminOrders

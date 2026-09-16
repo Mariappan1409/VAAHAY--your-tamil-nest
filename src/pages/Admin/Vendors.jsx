@@ -1,210 +1,143 @@
-import { useMemo, useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { Search } from 'lucide-react'
-import { Button, Card, Input } from '../../components/ui'
-import { AdminTable, ConfirmModal, StatusBadge } from '../../components/common'
-import { formatINR, vendors as vendorData } from '../../data/admin'
+import { useAuth } from '../../context/AuthContext'
+import {
+ getVendors,
+ getVendorById,
+ updateVendorStatus,
+} from '../../services/adminService'
+import {
+ Button,
+ Card,
+ Input,
+ Select,
+} from '../../components/ui'
+import { AdminTable, StatusBadge, ConfirmModal } from '../../components/common'
 
-function Vendors() {
-  const [query, setQuery] = useState('')
-  const [status, setStatus] = useState('all')
-  const [country, setCountry] = useState('all')
-  const [selected, setSelected] = useState([])
-  const [confirm, setConfirm] = useState(null)
-  const [rows, setRows] = useState(vendorData)
+const STATUS_OPTIONS = [
+ { value: '', label: 'All statuses' },
+ { value: 'PENDING', label: 'Pending' },
+ { value: 'APPROVED', label: 'Approved' },
+ { value: 'REJECTED', label: 'Rejected' },
+ { value: 'SUSPENDED', label: 'Suspended' },
+ { value: 'BLOCKED', label: 'Blocked' },
+]
 
-  const filtered = useMemo(() => {
-    return rows.filter((v) => {
-      const q = query.toLowerCase()
-      const matchesQuery =
-        !q ||
-        v.store.toLowerCase().includes(q) ||
-        v.owner.toLowerCase().includes(q) ||
-        v.email.toLowerCase().includes(q)
-      const matchesStatus = status === 'all' || v.status === status
-      const matchesCountry = country === 'all' || v.country === country
-      return matchesQuery && matchesStatus && matchesCountry
-    })
-  }, [rows, query, status, country])
+function AdminVendors() {
+ const { user } = useAuth()
+ const [vendors, setVendors] = useState([])
+ const [loading, setLoading] = useState(true)
+ const [search, setSearch] = useState('')
+ const [statusFilter, setStatusFilter] = useState('')
+ const [confirmModal, setConfirmModal] = useState(null) // { vendor, newStatus }
+ const [actionLoading, setActionLoading] = useState(false)
 
-  function applyStatus(ids, nextStatus) {
-    setRows((prev) =>
-      prev.map((v) => (ids.includes(v.id) ? { ...v, status: nextStatus } : v)),
-    )
-    setSelected([])
-  }
+ useEffect(() => {
+ if (!user) return
+ getVendors({ search, status: statusFilter })
+ .then((data) => {
+ setVendors(data.items || [])
+ setLoading(false)
+ })
+ .catch(() => setLoading(false))
+ }, [user, search, statusFilter])
 
-  return (
-    <div className="space-y-4">
-      <Card className="p-4" hover={false}>
-        <div className="grid gap-3 lg:grid-cols-[1.4fr_repeat(3,minmax(0,0.7fr))_auto]">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-secondary" />
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search store, owner, email..."
-              className="pl-9"
-            />
-          </div>
-          <select
-            value={status}
-            onChange={(e) => setStatus(e.target.value)}
-            className="h-11 rounded-lg border border-secondary/70 bg-white px-3 text-sm"
-          >
-            <option value="all">All statuses</option>
-            <option value="approved">Approved</option>
-            <option value="pending">Pending</option>
-            <option value="suspended">Suspended</option>
-            <option value="rejected">Rejected</option>
-          </select>
-          <select
-            value={country}
-            onChange={(e) => setCountry(e.target.value)}
-            className="h-11 rounded-lg border border-secondary/70 bg-white px-3 text-sm"
-          >
-            <option value="all">All countries</option>
-            <option value="India">India</option>
-            <option value="Singapore">Singapore</option>
-            <option value="Malaysia">Malaysia</option>
-            <option value="Sri Lanka">Sri Lanka</option>
-          </select>
-          <select className="h-11 rounded-lg border border-secondary/70 bg-white px-3 text-sm">
-            <option>Sort: Newest</option>
-            <option>Sort: Sales</option>
-            <option>Sort: Rating</option>
-          </select>
-          <Button variant="outline" className="min-h-11">
-            Export
-          </Button>
-        </div>
+ async function handleStatusChange() {
+ if (!confirmModal) return
+ setActionLoading(true)
+ try {
+ await updateVendorStatus(confirmModal.id, confirmModal.newStatus)
+ setVendors((prev) =>
+ prev.map((v) =>
+ v.id === confirmModal.id ? { ...v, status: confirmModal.newStatus } : v,
+ ),
+ )
+ setConfirmModal(null)
+ } catch (err) {
+ alert('Failed: ' + err.message)
+ } finally {
+ setActionLoading(false)
+ }
+ }
 
-        {selected.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-background px-3 py-2 text-sm">
-            <span>{selected.length} selected</span>
-            <Button size="sm" onClick={() => applyStatus(selected, 'approved')}>
-              Approve
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                setConfirm({
-                  title: 'Suspend vendors',
-                  message: `Suspend ${selected.length} selected vendor(s)?`,
-                  action: () => applyStatus(selected, 'suspended'),
-                })
-              }
-            >
-              Suspend
-            </Button>
-          </div>
-        )}
-      </Card>
+ if (loading) {
+ return (
+ <div className="flex items-center justify-center py-20">
+ <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+ </div>
+ )
+ }
 
-      <AdminTable
-        rows={filtered}
-        selected={selected}
-        onToggleAll={() =>
-          setSelected((prev) =>
-            prev.length === filtered.length ? [] : filtered.map((v) => v.id),
-          )
-        }
-        onToggleRow={(id) =>
-          setSelected((prev) =>
-            prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-          )
-        }
-        emptyMessage="No vendors match your filters."
-        columns={[
-          {
-            key: 'store',
-            label: 'Vendor',
-            render: (r) => (
-              <div>
-                <Link to={`/admin/vendors/${r.id}`} className="font-medium text-primary hover:underline">
-                  {r.store}
-                </Link>
-                <p className="text-xs text-text-secondary">{r.owner}</p>
-              </div>
-            ),
-          },
-          { key: 'country', label: 'Country' },
-          { key: 'category', label: 'Category' },
-          { key: 'products', label: 'Products' },
-          { key: 'sales', label: 'Sales', render: (r) => formatINR(r.sales) },
-          { key: 'rating', label: 'Rating', render: (r) => (r.rating ? r.rating : '—') },
-          { key: 'status', label: 'Status', render: (r) => <StatusBadge status={r.status} /> },
-          {
-            key: 'actions',
-            label: 'Actions',
-            render: (r) => (
-              <div className="flex flex-wrap gap-1.5">
-                <Button to={`/admin/vendors/${r.id}`} size="sm" variant="outline">
-                  View
-                </Button>
-                <Button size="sm" onClick={() => applyStatus([r.id], 'approved')}>
-                  Approve
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
-                    setConfirm({
-                      title: 'Suspend vendor',
-                      message: `Suspend ${r.store}?`,
-                      action: () => applyStatus([r.id], 'suspended'),
-                    })
-                  }
-                >
-                  Suspend
-                </Button>
-              </div>
-            ),
-          },
-        ]}
-        renderMobile={(r) => (
-          <Card className="p-3" hover={false}>
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <Link to={`/admin/vendors/${r.id}`} className="font-medium text-primary">
-                  {r.store}
-                </Link>
-                <p className="text-xs text-text-secondary">
-                  {r.owner} · {r.country}
-                </p>
-              </div>
-              <StatusBadge status={r.status} />
-            </div>
-            <p className="mt-2 text-sm">{formatINR(r.sales)} · {r.products} products</p>
-          </Card>
-        )}
-      />
+ return (
+ <div className="space-y-4">
+ <Card className="p-4" hover={false}>
+ <div className="flex flex-wrap gap-3">
+ <Input
+ placeholder="Search vendors…"
+ value={search}
+ onChange={(e) => setSearch(e.target.value)}
+ className="w-64"
+ />
+ <select
+ value={statusFilter}
+ onChange={(e) => setStatusFilter(e.target.value)}
+ className="rounded-lg border border-secondary/70 bg-white px-3 py-2 text-sm"
+ >
+ {STATUS_OPTIONS.map((s) => (
+ <option key={s.value} value={s.value}>{s.label}</option>
+ ))}
+ </select>
+ <Button to="/admin/vendor-applications" variant="outline">
+ Applications
+ </Button>
+ </div>
+ </Card>
 
-      <div className="flex items-center justify-between text-sm text-text-secondary">
-        <span>
-          Showing {filtered.length} of {rows.length}
-        </span>
-        <div className="flex gap-2">
-          <Button size="sm" variant="outline" disabled>
-            Previous
-          </Button>
-          <Button size="sm" variant="outline" disabled>
-            Next
-          </Button>
-        </div>
-      </div>
+ <AdminTable
+ rows={vendors}
+ columns={[
+ { key: 'store_name', label: 'Store', render: (r) => (
+ <Link to={`/admin/vendors/${r.id}`} className="font-medium text-primary hover:underline">
+ {r.store_name}
+ </Link>
+ ) },
+ { key: 'business_type', label: 'Category' },
+ { key: 'city', label: 'City' },
+ { key: 'state', label: 'State' },
+ { key: 'commission_rate', label: 'Commission', render: (r) => `${r.commission_rate}%` },
+ { key: 'status', label: 'Status', render: (r) => <StatusBadge status={r.status} /> },
+ {
+ key: 'action',
+ label: 'Action',
+ render: (r) => (
+ <select
+ value={r.status}
+ onChange={(e) => setConfirmModal({ id: r.id, storeName: r.store_name, newStatus: e.target.value })}
+ className="rounded-lg border border-secondary/70 bg-white px-2 py-1 text-xs"
+ onClick={(e) => e.stopPropagation()}
+ >
+ <option value="APPROVED">Approve</option>
+ <option value="REJECTED">Reject</option>
+ <option value="SUSPENDED">Suspend</option>
+ <option value="BLOCKED">Block</option>
+ </select>
+ ),
+ },
+ ]}
+ />
 
-      <ConfirmModal
-        open={Boolean(confirm)}
-        title={confirm?.title}
-        message={confirm?.message}
-        confirmLabel="Confirm"
-        onConfirm={confirm?.action}
-        onClose={() => setConfirm(null)}
-      />
-    </div>
-  )
+ {confirmModal && (
+ <ConfirmModal
+ title={`Change vendor status`}
+ message={`Set "${confirmModal.storeName}" to "${confirmModal.newStatus}"?`}
+ confirmLabel="Update"
+ loading={actionLoading}
+ onConfirm={handleStatusChange}
+ onCancel={() => setConfirmModal(null)}
+ />
+ )}
+ </div>
+ )
 }
 
-export default Vendors
+export default AdminVendors

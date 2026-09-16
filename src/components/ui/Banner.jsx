@@ -115,8 +115,17 @@ function Banner({
           <div
             className={cn(
               'absolute inset-0 bg-gradient-to-br object-cover',
-              tone.panel,
+              !slide.image && tone.panel,
             )}
+            style={
+              slide.image
+                ? {
+                    backgroundImage: `url(${slide.image})`,
+                    backgroundSize: 'cover',
+                    backgroundPosition: 'center',
+                  }
+                : undefined
+            }
           />
 
           {/* Soft lifestyle composition (placeholder product imagery) */}

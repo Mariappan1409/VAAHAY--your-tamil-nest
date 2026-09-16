@@ -9,6 +9,7 @@ const titles = {
   '/admin/vendors': 'Vendors',
   '/admin/vendor-applications': 'Vendor Applications',
   '/admin/products': 'Products',
+  '/admin/inventory': 'Inventory',
   '/admin/categories': 'Categories',
   '/admin/orders': 'Orders',
   '/admin/commissions': 'Commissions',

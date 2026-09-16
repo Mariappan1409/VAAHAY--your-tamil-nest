@@ -1,47 +1,160 @@
-import { useState } from 'react'
-import { Button, Card, Input } from '../../components/ui'
-import { AdminTable, ConfirmModal, StatusBadge } from '../../components/common'
-import { banners as bannerData } from '../../data/admin'
+import { useEffect, useState } from 'react'
+import { Button, Card, Input, Textarea } from '../../components/ui'
+import { AdminTable, ConfirmModal, StatusBadge, LoadingSpinner } from '../../components/common'
+import {
+  getBanners,
+  createBanner,
+  updateBanner,
+  deleteBanner,
+} from '../../services/adminService'
+import { uploadProductImage } from '../../services/productService'
 
 function BannersAdmin() {
-  const [rows, setRows] = useState(bannerData)
-  const [title, setTitle] = useState('')
+  const [rows, setRows] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
   const [confirm, setConfirm] = useState(null)
+  const [form, setForm] = useState({
+    title: '',
+    description: '',
+    cta_text: 'Shop Now',
+    cta_link: '/shop',
+    image_url: '',
+    is_active: true,
+    sort_order: 0,
+  })
 
-  function addBanner() {
-    if (!title.trim()) return
-    setRows((prev) => [
-      {
-        id: `bn-${Date.now()}`,
-        title: title.trim(),
-        placement: 'Homepage Hero',
-        start: '2026-08-10',
-        end: '2026-09-10',
-        status: 'active',
-      },
-      ...prev,
-    ])
-    setTitle('')
+  async function load() {
+    setLoading(true)
+    try {
+      const data = await getBanners()
+      setRows(Array.isArray(data) ? data : data?.items || [])
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
   }
+
+  useEffect(() => {
+    load()
+  }, [])
+
+  async function handleUpload(event) {
+    const file = event.target.files?.[0]
+    if (!file) return
+    try {
+      const uploaded = await uploadProductImage(file, 'banners')
+      setForm((prev) => ({ ...prev, image_url: uploaded.url }))
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  async function addBanner() {
+    if (!form.title.trim() || !form.image_url) {
+      setError('Title and banner image are required.')
+      return
+    }
+    setSaving(true)
+    setError('')
+    try {
+      await createBanner({
+        title: form.title.trim(),
+        description: form.description,
+        subtitle: form.description,
+        image_url: form.image_url,
+        cta_text: form.cta_text || 'Shop Now',
+        cta_link: form.cta_link || '/shop',
+        is_active: true,
+        sort_order: Number(form.sort_order) || 0,
+      })
+      setForm({
+        title: '',
+        description: '',
+        cta_text: 'Shop Now',
+        cta_link: '/shop',
+        image_url: '',
+        is_active: true,
+        sort_order: 0,
+      })
+      await load()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function toggleActive(banner) {
+    try {
+      await updateBanner(banner.id, { is_active: !banner.is_active })
+      await load()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  async function removeBanner(id) {
+    try {
+      await deleteBanner(id)
+      setConfirm(null)
+      await load()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  if (loading) return <LoadingSpinner className="min-h-[40vh]" label="Loading banners" />
 
   return (
     <div className="space-y-4">
-      <Card className="p-4" hover={false}>
+      <Card className="space-y-3 p-4" hover={false}>
         <h2 className="font-heading text-xl">Homepage banner management</h2>
-        <p className="mt-1 text-sm text-text-secondary">
-          Manage marketplace hero and promotional banners. Image upload is UI-only.
+        <p className="text-sm text-text-secondary">
+          Banners are stored in Supabase and shown on the customer homepage when active.
         </p>
-        <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+        {error && <p className="text-sm text-error">{error}</p>}
+        <div className="grid gap-3 sm:grid-cols-2">
           <Input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Banner title"
-            containerClassName="flex-1"
+            label="Title"
+            value={form.title}
+            onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))}
           />
-          <Button className="min-h-11" onClick={addBanner}>
-            Add Banner
-          </Button>
+          <Input
+            label="CTA text"
+            value={form.cta_text}
+            onChange={(e) => setForm((p) => ({ ...p, cta_text: e.target.value }))}
+          />
+          <Input
+            label="CTA link"
+            value={form.cta_link}
+            onChange={(e) => setForm((p) => ({ ...p, cta_link: e.target.value }))}
+          />
+          <Input
+            label="Sort order"
+            type="number"
+            value={form.sort_order}
+            onChange={(e) => setForm((p) => ({ ...p, sort_order: e.target.value }))}
+          />
+          <Textarea
+            label="Subtitle / description"
+            value={form.description}
+            onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
+            containerClassName="sm:col-span-2"
+          />
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-sm font-medium">Banner image</label>
+            <input type="file" accept="image/*" onChange={handleUpload} />
+            {form.image_url && (
+              <img src={form.image_url} alt="Preview" className="mt-2 h-28 w-full rounded-lg object-cover" />
+            )}
+          </div>
         </div>
+        <Button className="min-h-11" loading={saving} onClick={addBanner}>
+          Add Banner
+        </Button>
       </Card>
 
       <AdminTable
@@ -53,76 +166,41 @@ function BannersAdmin() {
             label: 'Banner',
             render: (r) => (
               <div className="flex items-center gap-3">
-                <div className="placeholder-media h-12 w-20 shrink-0 rounded-md text-[10px]">
-                  Img
-                </div>
+                <img src={r.image_url} alt="" className="h-12 w-20 rounded-md object-cover" />
                 <span className="font-medium">{r.title}</span>
               </div>
             ),
           },
-          { key: 'placement', label: 'Placement' },
-          { key: 'start', label: 'Start' },
-          { key: 'end', label: 'End' },
-          { key: 'status', label: 'Status', render: (r) => <StatusBadge status={r.status} /> },
+          { key: 'cta_text', label: 'CTA' },
+          { key: 'cta_link', label: 'Link' },
+          {
+            key: 'status',
+            label: 'Status',
+            render: (r) => <StatusBadge status={r.is_active ? 'active' : 'inactive'} />,
+          },
           {
             key: 'actions',
             label: 'Actions',
             render: (r) => (
               <div className="flex flex-wrap gap-1.5">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    setRows((prev) =>
-                      prev.map((b) =>
-                        b.id === r.id
-                          ? {
-                              ...b,
-                              status: b.status === 'active' ? 'disabled' : 'active',
-                            }
-                          : b,
-                      ),
-                    )
-                  }
-                >
-                  {r.status === 'active' ? 'Disable' : 'Enable'}
+                <Button size="sm" variant="outline" onClick={() => toggleActive(r)}>
+                  {r.is_active ? 'Disable' : 'Enable'}
                 </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
-                    setConfirm({
-                      title: 'Delete banner',
-                      message: `Delete “${r.title}”?`,
-                      action: () =>
-                        setRows((prev) => prev.filter((b) => b.id !== r.id)),
-                    })
-                  }
-                >
+                <Button size="sm" variant="ghost" onClick={() => setConfirm(r.id)}>
                   Delete
                 </Button>
               </div>
             ),
           },
         ]}
-        renderMobile={(r) => (
-          <Card className="p-3" hover={false}>
-            <div className="flex justify-between gap-2">
-              <p className="font-medium">{r.title}</p>
-              <StatusBadge status={r.status} />
-            </div>
-            <p className="mt-1 text-xs text-text-secondary">{r.placement}</p>
-          </Card>
-        )}
       />
 
       <ConfirmModal
         open={Boolean(confirm)}
-        title={confirm?.title}
-        message={confirm?.message}
-        confirmLabel="Delete"
-        onConfirm={confirm?.action}
+        title="Delete banner?"
+        message="This removes the banner from the homepage."
         onClose={() => setConfirm(null)}
+        onConfirm={() => removeBanner(confirm)}
       />
     </div>
   )

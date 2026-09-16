@@ -1,123 +1,150 @@
-import { getStorage, setStorage } from '../utils/storage'
+import { get, post, put, del } from '../utils/api'
 
-const ORDERS_KEY = 'vaahay_orders'
-const ADDRESSES_KEY = 'vaahay_addresses'
-const NOTIFICATIONS_KEY = 'vaahay_notifications'
+function normalizeOrder(order) {
+  if (!order) return null
+  const items = (order.items || order.order_items || []).map((item) => ({
+    id: item.id,
+    product_id: item.product_id,
+    name: item.product_name || item.name,
+    image: item.product_image || item.image,
+    quantity: Number(item.quantity) || 0,
+    price: Number(item.unit_price ?? item.price ?? 0),
+    subtotal: Number(item.subtotal ?? 0),
+    vendor: item.vendor?.store_name || item.vendors?.store_name || item.vendor || null,
+    vendor_id: item.vendor_id,
+    status: item.status || order.status || 'PLACED',
+    can_process: Boolean(item.can_process),
+    is_platform_owned: Boolean(item.is_platform_owned),
+    owner_type: item.owner_type,
+  }))
 
-const delay = (ms = 300) => new Promise((resolve) => setTimeout(resolve, ms))
+  const shipping = order.shipping_address || order.address || {}
+  const status = order.status || 'PLACED'
+  const steps = buildTrackingSteps(status, order.created_at || order.createdAt)
 
-function orderKey(userId) {
-  return `${ORDERS_KEY}_${userId}`
-}
-
-function addressKey(userId) {
-  return `${ADDRESSES_KEY}_${userId}`
-}
-
-function notificationKey(userId) {
-  return `${NOTIFICATIONS_KEY}_${userId}`
-}
-
-export async function getOrders(userId) {
-  await delay()
-  return getStorage(orderKey(userId), [])
-}
-
-export async function getOrderById(userId, orderId) {
-  await delay()
-  const orders = getStorage(orderKey(userId), [])
-  return orders.find((order) => order.id === orderId) || null
-}
-
-export async function createOrder(userId, payload) {
-  await delay()
-  const orders = getStorage(orderKey(userId), [])
-  const order = {
-    id: `ord-${Date.now()}`,
-    status: 'processing',
-    trackingSteps: [
-      { label: 'Order placed', completed: true, at: new Date().toISOString() },
-      { label: 'Packed', completed: false, at: null },
-      { label: 'Shipped', completed: false, at: null },
-      { label: 'Out for delivery', completed: false, at: null },
-      { label: 'Delivered', completed: false, at: null },
-    ],
-    createdAt: new Date().toISOString(),
-    ...payload,
+  return {
+    ...order,
+    id: order.id,
+    order_number: order.order_number,
+    createdAt: order.created_at || order.createdAt,
+    created_at: order.created_at || order.createdAt,
+    status,
+    payment_status: order.payment_status,
+    total: Number(order.total || 0),
+    items,
+    address: {
+      line1: shipping.line1 || shipping.address_line1 || '',
+      city: shipping.city || '',
+      state: shipping.state || '',
+      pincode: shipping.pincode || shipping.postal_code || '',
+      country: shipping.country || 'India',
+      full_name: shipping.full_name || '',
+      phone: shipping.phone || '',
+    },
+    trackingSteps: order.trackingSteps || steps,
   }
+}
 
-  orders.unshift(order)
-  setStorage(orderKey(userId), orders)
+function buildTrackingSteps(status, createdAt) {
+  const flow = ['PLACED', 'CONFIRMED', 'PROCESSING', 'PACKED', 'SHIPPED', 'DELIVERED']
+  const currentIdx = Math.max(0, flow.indexOf(String(status || 'PLACED').toUpperCase()))
+  return flow.map((label, idx) => ({
+    label,
+    completed: idx <= currentIdx,
+    at: idx === 0 ? createdAt : idx <= currentIdx ? createdAt : null,
+  }))
+}
 
-  await addNotification(userId, {
-    title: 'Order confirmed',
-    message: `Your order ${order.id} has been placed successfully.`,
-    type: 'order',
+export async function createOrder(orderData) {
+  const { data } = await post('/orders', {
+    shipping_address: orderData.shipping_address || orderData.shippingAddress,
+    coupon_code: orderData.coupon_code || orderData.couponCode,
   })
-
-  return order
+  return data
 }
 
-export async function getAddresses(userId) {
-  await delay()
-  return getStorage(addressKey(userId), [])
+export async function getOrders() {
+  const { data } = await get('/orders')
+  const list = Array.isArray(data) ? data : data?.items || []
+  return list.map(normalizeOrder)
 }
 
-export async function saveAddress(userId, address) {
-  await delay()
-  const addresses = getStorage(addressKey(userId), [])
+export async function getOrderById(id) {
+  const { data } = await get(`/orders/${id}`)
+  return normalizeOrder(data)
+}
 
+export async function updateOrderStatus(id, status, trackingNumber) {
+  const payload = { status }
+  if (trackingNumber) payload.tracking_number = trackingNumber
+  const { data } = await put(`/orders/${id}/status`, payload)
+  return data
+}
+
+export async function updateOrderItemStatus(orderId, itemId, status) {
+  const { data } = await put(`/orders/${orderId}/items/${itemId}/status`, { status })
+  return data
+}
+
+export async function getAddresses() {
+  const { data } = await get('/addresses')
+  return Array.isArray(data) ? data : data?.items || []
+}
+
+export async function saveAddress(address) {
   if (address.id) {
-    const next = addresses.map((item) =>
-      item.id === address.id ? { ...item, ...address } : item,
-    )
-    setStorage(addressKey(userId), next)
-    return next
+    const { data } = await put(`/addresses/${address.id}`, address)
+    return data
   }
+  const { data } = await post('/addresses', address)
+  return data
+}
 
-  const created = {
-    ...address,
-    id: `addr-${Date.now()}`,
-    isDefault: addresses.length === 0,
+export async function deleteAddress(addressId) {
+  await del(`/addresses/${addressId}`)
+}
+
+export async function initiatePayment(orderId, method = 'other') {
+  const mapped =
+    method === 'card' || method === 'credit_card'
+      ? 'credit_card'
+      : method === 'upi'
+        ? 'upi'
+        : method === 'cod'
+          ? 'cod'
+          : 'other'
+  const { data } = await post('/payments/initiate', {
+    order_id: orderId,
+    method: mapped,
+  })
+  return data
+}
+
+export async function confirmPayment(paymentId) {
+  const { data } = await post(`/payments/${paymentId}/confirm`)
+  return data
+}
+
+export async function failPayment(paymentId) {
+  const { data } = await post(`/payments/${paymentId}/fail`)
+  return data
+}
+
+export async function getOrderPayments(orderId) {
+  const { data } = await get(`/payments/order/${orderId}`)
+  return data || []
+}
+
+export async function getNotifications() {
+  const result = await get('/notifications')
+  const items = Array.isArray(result.data) ? result.data : []
+  return {
+    items,
+    unreadCount: result.unreadCount ?? items.filter((n) => !n.read).length,
   }
-  const next = [...addresses, created]
-  setStorage(addressKey(userId), next)
-  return next
 }
 
-export async function deleteAddress(userId, addressId) {
-  await delay()
-  const next = getStorage(addressKey(userId), []).filter(
-    (item) => item.id !== addressId,
-  )
-  setStorage(addressKey(userId), next)
-  return next
-}
-
-export async function getNotifications(userId) {
-  await delay()
-  return getStorage(notificationKey(userId), [])
-}
-
-export async function addNotification(userId, notification) {
-  const items = getStorage(notificationKey(userId), [])
-  const entry = {
-    id: `ntf-${Date.now()}`,
-    read: false,
-    createdAt: new Date().toISOString(),
-    ...notification,
-  }
-  const next = [entry, ...items]
-  setStorage(notificationKey(userId), next)
-  return entry
-}
-
-export async function markNotificationRead(userId, notificationId) {
-  await delay()
-  const items = getStorage(notificationKey(userId), [])
-  const next = items.map((item) =>
-    item.id === notificationId ? { ...item, read: true } : item,
-  )
-  setStorage(notificationKey(userId), next)
-  return next
+export async function markNotificationRead(notificationId) {
+  const { data } = await put(`/notifications/${notificationId}/read`)
+  return data
 }

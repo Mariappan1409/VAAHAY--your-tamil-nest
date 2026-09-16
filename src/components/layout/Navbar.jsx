@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { Bell, Heart, Menu, ShoppingBag, User, X } from 'lucide-react'
 import { theme } from '../../styles/theme'
@@ -8,6 +8,7 @@ import { cn } from '../../utils/cn'
 import { useAuth } from '../../context/AuthContext'
 import { useCart } from '../../context/CartContext'
 import { useWishlist } from '../../context/WishlistContext'
+import { getNotifications } from '../../services/orderService'
 
 const navLinks = [
   { label: 'Categories', to: '/categories' },
@@ -17,10 +18,29 @@ const navLinks = [
 
 function Navbar() {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
+  const [notifUnread, setNotifUnread] = useState(0)
   const navigate = useNavigate()
   const { isAuthenticated, user, logout } = useAuth()
   const { count: cartCount } = useCart()
   const { count: wishlistCount } = useWishlist()
+
+  useEffect(() => {
+    if (!isAuthenticated || user?.role !== 'customer') {
+      setNotifUnread(0)
+      return
+    }
+    let cancelled = false
+    getNotifications()
+      .then((r) => {
+        if (!cancelled) setNotifUnread(r.unreadCount || 0)
+      })
+      .catch(() => {
+        if (!cancelled) setNotifUnread(0)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isAuthenticated, user?.role])
 
   const linkClassName = ({ isActive }) =>
     cn(
@@ -77,6 +97,7 @@ function Navbar() {
                 className="hidden sm:inline-flex"
               >
                 <Bell className="h-5 w-5" />
+                {notifUnread > 0 && <CountBadge value={notifUnread} />}
               </IconLink>
             )}
 

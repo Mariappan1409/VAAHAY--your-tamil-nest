@@ -3,30 +3,28 @@ import { PageWrapper } from '../../components/layout'
 import { useAuth } from '../../context/AuthContext'
 
 const statusCopy = {
-  pending: {
+  PENDING: {
     label: 'Pending review',
     variant: 'accent',
     message:
-      'Your seller application is under review. You’ll be notified once approved.',
+      'Registration successful. Your seller account is waiting for approval. You’ll be notified once approved.',
   },
-  approved: {
+  APPROVED: {
     label: 'Approved',
     variant: 'success',
-    message:
-      'Your seller account is approved. You can access your Vendor Dashboard.',
+    message: 'Your seller account is approved. You can access your Vendor Dashboard.',
   },
-  rejected: {
+  REJECTED: {
     label: 'Rejected',
     variant: 'error',
     message: 'Your application needs updates. Please contact support for next steps.',
   },
-  suspended: {
+  SUSPENDED: {
     label: 'Suspended',
     variant: 'error',
-    message:
-      'Your seller account is suspended. Contact VAAHAY support for assistance.',
+    message: 'Your seller account is suspended. Contact VAAHAY support for assistance.',
   },
-  blocked: {
+  BLOCKED: {
     label: 'Blocked',
     variant: 'error',
     message: 'Your seller account is blocked and cannot access the vendor panel.',
@@ -35,8 +33,9 @@ const statusCopy = {
 
 function SellerApprovalStatus() {
   const { user, logout } = useAuth()
-  const status = user?.sellerStatus || 'pending'
-  const copy = statusCopy[status] || statusCopy.pending
+  const raw = user?.sellerStatus || user?.vendor_status || 'PENDING'
+  const status = String(raw).toUpperCase()
+  const copy = statusCopy[status] || statusCopy.PENDING
 
   return (
     <PageWrapper
@@ -47,12 +46,14 @@ function SellerApprovalStatus() {
       <Card className="space-y-5">
         <div className="flex items-center justify-between gap-3">
           <h2 className="font-heading text-2xl text-text-primary">
-            {user?.business?.businessName || 'Seller application'}
+            {user?.name || 'Seller application'}
           </h2>
           <Badge variant={copy.variant}>{copy.label}</Badge>
         </div>
 
-        <p className="text-sm text-text-secondary">{copy.message}</p>
+        <p className="text-sm text-text-secondary">
+          {user?.registrationMessage || copy.message}
+        </p>
 
         <div className="rounded-lg bg-background px-4 py-3 text-sm text-text-secondary">
           <p>
@@ -62,15 +63,12 @@ function SellerApprovalStatus() {
             <span className="font-medium text-text-primary">Email:</span> {user?.email}
           </p>
           <p className="mt-1">
-            <span className="font-medium text-text-primary">Business type:</span>{' '}
-            {user?.business?.businessType || '—'}
+            <span className="font-medium text-text-primary">Status:</span> {status}
           </p>
         </div>
 
         <div className="flex flex-wrap gap-3">
-          {status === 'approved' && (
-            <Button to="/vendor">Open Vendor Dashboard</Button>
-          )}
+          {status === 'APPROVED' && <Button to="/vendor">Open Vendor Dashboard</Button>}
           <Button to="/become-seller" variant="outline">
             Back to become seller
           </Button>

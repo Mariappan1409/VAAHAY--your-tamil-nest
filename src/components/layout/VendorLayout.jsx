@@ -41,7 +41,8 @@ function VendorLayout() {
   }
 
   // Only APPROVED vendors may use seller dashboard features
-  if (user?.role === 'seller' && user?.sellerStatus !== 'approved') {
+  const vendorStatus = (user?.sellerStatus || user?.vendor_status || '').toUpperCase()
+  if (user?.role === 'vendor' && vendorStatus && vendorStatus !== 'APPROVED') {
     return <Navigate to="/seller/status" replace />
   }
 

@@ -1,36 +1,78 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ShoppingBag } from 'lucide-react'
+import { ShoppingBag, CreditCard, CheckCircle2 } from 'lucide-react'
 import { PageWrapper } from '../../components/layout'
-import { Alert, EmptyState } from '../../components/common'
+import { Alert, EmptyState, LoadingSpinner } from '../../components/common'
 import { Button, Card, Input } from '../../components/ui'
 import { useAuth } from '../../context/AuthContext'
 import { useCart } from '../../context/CartContext'
-import { createOrder, getAddresses } from '../../services/orderService'
+import {
+  createOrder,
+  initiatePayment,
+  confirmPayment,
+  failPayment,
+  getAddresses,
+  saveAddress,
+} from '../../services/orderService'
 import { useForm } from '../../hooks/useForm'
 
 function Checkout() {
   const { user } = useAuth()
-  const { items, subtotal, clearCart } = useCart()
+  const {
+    items,
+    subtotal,
+    clearCart,
+    refreshFromApi,
+    loading: cartLoading,
+    ready: cartReady,
+  } = useCart()
   const navigate = useNavigate()
   const [addresses, setAddresses] = useState([])
+  const [loadingAddresses, setLoadingAddresses] = useState(true)
+  const [paymentStatus, setPaymentStatus] = useState(null)
+  const [completedOrder, setCompletedOrder] = useState(null)
+  const submittingRef = useRef(false)
+
   const form = useForm({
     addressId: '',
-    paymentMethod: 'card',
+    paymentMethod: 'demo_success',
+    full_name: user?.name || '',
+    phone: user?.phone || '',
+    line1: '',
+    city: '',
+    state: '',
+    pincode: '',
+    country: 'India',
   })
-  const { setValues } = form
 
   useEffect(() => {
     if (!user) return
-    getAddresses(user.id).then((data) => {
-      setAddresses(data)
-      if (data[0]) {
-        setValues((prev) => ({ ...prev, addressId: data[0].id }))
+    ;(async () => {
+      try {
+        const data = await getAddresses()
+        setAddresses(data || [])
+        const defaultAddr = data?.find((a) => a.is_default) || data?.[0]
+        if (defaultAddr) {
+          form.setValues((prev) => ({ ...prev, addressId: defaultAddr.id }))
+        }
+      } catch {
+        setAddresses([])
+      } finally {
+        setLoadingAddresses(false)
       }
-    })
-  }, [user, setValues])
+    })()
+  }, [user])
 
-  if (items.length === 0) {
+  // Wait for cart sync — never treat "still loading" as an empty cart
+  if (!cartReady || cartLoading) {
+    return (
+      <PageWrapper title="Checkout">
+        <LoadingSpinner className="min-h-[40vh]" label="Loading cart" />
+      </PageWrapper>
+    )
+  }
+
+  if (items.length === 0 && !completedOrder) {
     return (
       <PageWrapper title="Checkout">
         <EmptyState
@@ -44,125 +86,272 @@ function Checkout() {
     )
   }
 
+  async function resolveShippingAddress() {
+    if (form.values.addressId) {
+      const existing = addresses.find((a) => a.id === form.values.addressId)
+      if (existing) return existing
+    }
+
+    if (!form.values.line1 || !form.values.city || !form.values.pincode || !form.values.state) {
+      throw new Error('Enter a delivery address or select a saved one.')
+    }
+
+    return saveAddress({
+      full_name: form.values.full_name || user?.name || 'Customer',
+      phone: form.values.phone || '0000000000',
+      address_line1: form.values.line1,
+      line1: form.values.line1,
+      city: form.values.city,
+      state: form.values.state,
+      postal_code: form.values.pincode,
+      pincode: form.values.pincode,
+      country: form.values.country || 'India',
+      is_default: true,
+    })
+  }
+
   async function handleSubmit(event) {
     event.preventDefault()
+    if (submittingRef.current || form.loading) return
+    submittingRef.current = true
     form.setError('')
     form.setLoading(true)
+    setPaymentStatus(null)
 
     try {
-      if (!form.values.addressId && addresses.length > 0) {
-        throw new Error('Please select a delivery address.')
-      }
-      if (addresses.length === 0) {
-        throw new Error('Please add an address before checkout.')
+      await refreshFromApi()
+
+      const address = await resolveShippingAddress()
+      const shippingAddress = {
+        full_name: address.full_name || form.values.full_name,
+        phone: address.phone || form.values.phone,
+        line1: address.address_line1 || address.line1 || form.values.line1,
+        address_line1: address.address_line1 || address.line1 || form.values.line1,
+        city: address.city,
+        state: address.state,
+        pincode: address.postal_code || address.pincode || form.values.pincode,
+        postal_code: address.postal_code || address.pincode || form.values.pincode,
+        country: address.country || 'India',
       }
 
-      const address = addresses.find((item) => item.id === form.values.addressId)
-      const order = await createOrder(user.id, {
-        items,
-        subtotal,
-        shipping: 8,
-        total: subtotal + 8,
-        paymentMethod: form.values.paymentMethod,
-        address,
-      })
-      clearCart()
-      navigate(`/orders/${order.id}`)
+      const order = await createOrder({ shipping_address: shippingAddress })
+      if (!order?.id) throw new Error('Order was not created')
+      setCompletedOrder(order)
+
+      const outcome = form.values.paymentMethod
+      setPaymentStatus('processing')
+
+      if (outcome === 'demo_cancel') {
+        setPaymentStatus('cancelled')
+        form.setError('Demo payment cancelled. Order remains unpaid. Your cart was not cleared.')
+        return
+      }
+
+      const payment = await initiatePayment(order.id, outcome === 'cod' ? 'cod' : 'other')
+
+      if (outcome === 'demo_fail') {
+        if (payment?.id) await failPayment(payment.id)
+        setPaymentStatus('failed')
+        form.setError('Demo payment failed. Your cart was not cleared.')
+        return
+      }
+
+      if (outcome !== 'cod') {
+        if (!payment?.id) throw new Error('Payment initiation did not return a payment id')
+        await confirmPayment(payment.id)
+      }
+
+      await clearCart()
+      setPaymentStatus('success')
     } catch (error) {
       form.setError(error.message)
+      setPaymentStatus('failed')
     } finally {
       form.setLoading(false)
+      submittingRef.current = false
     }
   }
 
+  if (paymentStatus === 'success' && completedOrder) {
+    return (
+      <PageWrapper title="Order confirmed" description="Demo payment completed successfully.">
+        <Card className="mx-auto max-w-lg text-center">
+          <CheckCircle2 className="mx-auto mb-4 h-16 w-16 text-success" />
+          <h2 className="font-heading text-2xl">Thank you for your order!</h2>
+          <p className="mt-2 text-text-secondary">
+            Order{' '}
+            <span className="font-mono font-medium">
+              {completedOrder.order_number || completedOrder.id?.slice(0, 8)}
+            </span>{' '}
+            was created in the database.
+          </p>
+          <p className="mt-1 text-sm text-text-secondary">
+            Payment: <span className="font-medium">DEMO PAYMENT · PAID</span>
+          </p>
+          <p className="mt-1 text-sm text-text-secondary">
+            Total:{' '}
+            <span className="font-medium">
+              ₹{Number(completedOrder.total || 0).toLocaleString('en-IN')}
+            </span>
+          </p>
+          <div className="mt-6 flex justify-center gap-3">
+            <Button to="/orders">View My Orders</Button>
+            <Button to={`/orders/${completedOrder.id}`} variant="outline">
+              Order details
+            </Button>
+          </div>
+        </Card>
+      </PageWrapper>
+    )
+  }
+
+  const shipping = subtotal > 500 ? 0 : 40
+  const total = subtotal + shipping
+
   return (
-    <PageWrapper
-      title="Checkout"
-      description="Confirm address and payment to place your mock order."
-    >
+    <PageWrapper title="Checkout" description="Confirm address and demo payment to place your order.">
       <form className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]" onSubmit={handleSubmit}>
         <Card className="space-y-4">
           <Alert variant="error">{form.error}</Alert>
+          <div className="rounded-lg border border-accent/30 bg-accent/10 px-3 py-2 text-sm text-text-primary">
+            This is a <strong>DEMO PAYMENT</strong> prototype. No real money is charged.
+          </div>
+
           <h2 className="font-heading text-2xl">Delivery address</h2>
-          {addresses.length === 0 ? (
-            <div>
-              <p className="text-sm text-text-secondary">
-                No saved addresses yet.
-              </p>
-              <Button type="button" className="mt-3" to="/addresses" variant="outline">
-                Manage addresses
-              </Button>
-            </div>
-          ) : (
-            <div className="space-y-3">
+          {loadingAddresses ? (
+            <p className="text-sm text-text-secondary">Loading addresses…</p>
+          ) : addresses.length > 0 ? (
+            <div className="space-y-2">
               {addresses.map((address) => (
                 <label
                   key={address.id}
-                  className="flex cursor-pointer gap-3 rounded-lg border border-secondary/60 p-4"
+                  className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-secondary/50 bg-background/60 px-3 py-3"
                 >
                   <input
                     type="radio"
                     name="addressId"
-                    value={address.id}
                     checked={form.values.addressId === address.id}
-                    onChange={form.handleChange}
+                    onChange={() => form.setValues((prev) => ({ ...prev, addressId: address.id }))}
                     className="mt-1 accent-primary"
                   />
-                  <span className="text-sm text-text-secondary">
-                    <span className="block font-medium text-text-primary">
-                      {address.label}
+                  <span className="text-sm">
+                    <span className="font-medium text-text-primary">
+                      {address.full_name || address.label || 'Address'}
                     </span>
-                    {address.line1}, {address.city}, {address.state} {address.postalCode}
+                    <br />
+                    {address.address_line1 || address.line1}, {address.city}, {address.state}{' '}
+                    {address.postal_code || address.pincode}
                   </span>
                 </label>
               ))}
             </div>
-          )}
-
-          <h2 className="pt-4 font-heading text-2xl">Payment</h2>
-          <select
-            name="paymentMethod"
-            value={form.values.paymentMethod}
-            onChange={form.handleChange}
-            className="w-full rounded-lg border border-secondary/70 bg-white px-4 py-2.5 text-sm"
-          >
-            <option value="card">Card (mock)</option>
-            <option value="cod">Cash on delivery (mock)</option>
-          </select>
-          {form.values.paymentMethod === 'card' && (
+          ) : (
             <div className="grid gap-3 sm:grid-cols-2">
-              <Input label="Cardholder" name="cardName" placeholder="Name on card" />
-              <Input label="Card number" name="cardNumber" placeholder="4242 4242 4242 4242" />
+              <Input
+                label="Full name"
+                name="full_name"
+                value={form.values.full_name}
+                onChange={form.handleChange}
+                required
+              />
+              <Input
+                label="Phone"
+                name="phone"
+                value={form.values.phone}
+                onChange={form.handleChange}
+                required
+              />
+              <Input
+                label="Address"
+                name="line1"
+                value={form.values.line1}
+                onChange={form.handleChange}
+                required
+                containerClassName="sm:col-span-2"
+              />
+              <Input label="City" name="city" value={form.values.city} onChange={form.handleChange} required />
+              <Input label="State" name="state" value={form.values.state} onChange={form.handleChange} required />
+              <Input
+                label="Pincode"
+                name="pincode"
+                value={form.values.pincode}
+                onChange={form.handleChange}
+                required
+              />
+              <Input
+                label="Country"
+                name="country"
+                value={form.values.country}
+                onChange={form.handleChange}
+                required
+              />
             </div>
           )}
+
+          <h2 className="pt-2 font-heading text-2xl">Demo payment</h2>
+          <div className="space-y-2">
+            {[
+              ['demo_success', 'Demo Payment Success'],
+              ['demo_fail', 'Demo Payment Failed'],
+              ['demo_cancel', 'Demo Payment Cancelled'],
+              ['cod', 'Cash on Delivery (demo)'],
+            ].map(([value, label]) => (
+              <label
+                key={value}
+                className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-secondary/50 px-3"
+              >
+                <input
+                  type="radio"
+                  name="paymentMethod"
+                  value={value}
+                  checked={form.values.paymentMethod === value}
+                  onChange={form.handleChange}
+                  className="accent-primary"
+                />
+                <span className="text-sm">{label}</span>
+              </label>
+            ))}
+          </div>
         </Card>
 
-        <Card className="h-fit space-y-3">
-          <h2 className="font-heading text-2xl">Summary</h2>
-          {items.map((item) => (
-            <div key={item.id} className="flex justify-between text-sm">
-              <span className="text-text-secondary">
-                {item.name} × {item.quantity}
-              </span>
-              <span>${(item.price * item.quantity).toFixed(2)}</span>
-            </div>
-          ))}
-          <div className="border-t border-secondary/40 pt-3 text-sm">
+        <Card className="h-fit space-y-4">
+          <h2 className="font-heading text-2xl">Order summary</h2>
+          <ul className="space-y-2 text-sm">
+            {items.map((item) => (
+              <li key={item.id} className="flex justify-between gap-3">
+                <span className="flex min-w-0 items-center gap-2">
+                  {item.image ? (
+                    <img src={item.image} alt="" className="h-8 w-8 rounded object-cover" />
+                  ) : null}
+                  <span className="truncate">
+                    {item.name} × {item.quantity}
+                  </span>
+                </span>
+                <span>₹{(item.price * item.quantity).toLocaleString('en-IN')}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="space-y-1 border-t border-secondary/40 pt-3 text-sm">
             <div className="flex justify-between">
               <span>Subtotal</span>
-              <span>${subtotal.toFixed(2)}</span>
+              <span>₹{subtotal.toLocaleString('en-IN')}</span>
             </div>
-            <div className="mt-2 flex justify-between">
+            <div className="flex justify-between">
               <span>Shipping</span>
-              <span>$8.00</span>
+              <span>{shipping === 0 ? 'Free' : `₹${shipping}`}</span>
             </div>
-            <div className="mt-3 flex justify-between font-medium text-primary">
-              <span>Total</span>
-              <span>${(subtotal + 8).toFixed(2)}</span>
+            <div className="flex justify-between font-semibold text-primary">
+              <span>Total (estimate)</span>
+              <span>₹{total.toLocaleString('en-IN')}</span>
             </div>
+            <p className="text-xs text-text-secondary">Final totals are calculated on the server.</p>
           </div>
-          <Button type="submit" className="w-full" size="lg" loading={form.loading}>
-            Place order
+          <Button type="submit" className="w-full" loading={form.loading} disabled={form.loading}>
+            <CreditCard className="h-4 w-4" />
+            Place demo order
+          </Button>
+          <Button type="button" variant="outline" className="w-full" onClick={() => navigate('/cart')}>
+            Back to cart
           </Button>
         </Card>
       </form>

@@ -1,84 +1,124 @@
-import { useState } from 'react'
-import { Button, Card } from '../../components/ui'
-import { AdminTable, ConfirmModal, StatusBadge } from '../../components/common'
-import { reviews as reviewData } from '../../data/admin'
+import { useState, useEffect } from 'react'
+import { useAuth } from '../../context/AuthContext'
+import {
+ getAdminReviews,
+ moderateReview,
+} from '../../services/adminService'
+import {
+ Card,
+ Select,
+ Input,
+} from '../../components/ui'
+import { AdminTable, ConfirmModal } from '../../components/common'
 
-function Reviews() {
-  const [rows, setRows] = useState(reviewData)
-  const [confirm, setConfirm] = useState(null)
+function AdminReviews() {
+ const { user } = useAuth()
+ const [reviews, setReviews] = useState([])
+ const [loading, setLoading] = useState(true)
+ const [statusFilter, setStatusFilter] = useState('')
+ const [confirmModal, setConfirmModal] = useState(null)
 
-  function setStatus(id, status) {
-    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)))
-  }
+ useEffect(() => {
+ if (!user) return
+ getAdminReviews({ status: statusFilter })
+ .then((data) => {
+ setReviews(data.items || [])
+ setLoading(false)
+ })
+ .catch(() => setLoading(false))
+ }, [user, statusFilter])
 
-  return (
-    <div className="space-y-4">
-      <AdminTable
-        rows={rows}
-        emptyMessage="No reviews yet."
-        columns={[
-          { key: 'product', label: 'Product' },
-          { key: 'customer', label: 'Customer' },
-          { key: 'vendor', label: 'Vendor' },
-          { key: 'rating', label: 'Rating', render: (r) => `${r.rating}/5` },
-          {
-            key: 'comment',
-            label: 'Review',
-            className: 'max-w-xs',
-            render: (r) => <span className="line-clamp-2">{r.comment}</span>,
-          },
-          { key: 'date', label: 'Date' },
-          { key: 'status', label: 'Status', render: (r) => <StatusBadge status={r.status} /> },
-          {
-            key: 'actions',
-            label: 'Actions',
-            render: (r) => (
-              <div className="flex flex-wrap gap-1.5">
-                <Button size="sm" variant="outline" onClick={() => setStatus(r.id, 'hidden')}>
-                  Hide
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => setStatus(r.id, 'flagged')}>
-                  Flag
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
-                    setConfirm({
-                      title: 'Delete review',
-                      message: 'Delete this review permanently from the UI list?',
-                      action: () =>
-                        setRows((prev) => prev.filter((item) => item.id !== r.id)),
-                    })
-                  }
-                >
-                  Delete
-                </Button>
-              </div>
-            ),
-          },
-        ]}
-        renderMobile={(r) => (
-          <Card className="p-3" hover={false}>
-            <div className="flex justify-between gap-2">
-              <p className="font-medium">{r.product}</p>
-              <StatusBadge status={r.status} />
-            </div>
-            <p className="mt-1 text-sm text-text-secondary">{r.comment}</p>
-          </Card>
-        )}
-      />
+ async function handleModerate() {
+ if (!confirmModal) return
+ try {
+ await moderateReview(confirmModal.id, confirmModal.action)
+ setReviews((prev) =>
+ prev.map((r) =>
+ r.id === confirmModal.id ? { ...r, status: confirmModal.action } : r,
+ ),
+ )
+ setConfirmModal(null)
+ } catch (err) {
+ alert('Failed: ' + err.message)
+ }
+ }
 
-      <ConfirmModal
-        open={Boolean(confirm)}
-        title={confirm?.title}
-        message={confirm?.message}
-        confirmLabel="Delete"
-        onConfirm={confirm?.action}
-        onClose={() => setConfirm(null)}
-      />
-    </div>
-  )
+ if (loading) {
+ return (
+ <div className="flex items-center justify-center py-20">
+ <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+ </div>
+ )
+ }
+
+ return (
+ <div className="space-y-4">
+ <Card className="p-4" hover={false}>
+ <Select
+ value={statusFilter}
+ onChange={(e) => setStatusFilter(e.target.value)}
+ options={[
+ { value: '', label: 'All statuses' },
+ { value: 'PENDING', label: 'Pending' },
+ { value: 'APPROVED', label: 'Approved' },
+ { value: 'REJECTED', label: 'Rejected' },
+ { value: 'FLAGGED', label: 'Flagged' },
+ ]}
+ />
+ </Card>
+
+ <AdminTable
+ rows={reviews.map((r) => ({
+ id: r.id,
+ product: r.products?.name || '—',
+ customer: r.profiles?.full_name || '—',
+ rating: r.rating,
+ comment: r.comment?.slice(0, 60),
+ status: r.status,
+ date: new Date(r.created_at).toLocaleDateString('en-IN'),
+ }))}
+ columns={[
+ { key: 'product', label: 'Product' },
+ { key: 'customer', label: 'Customer' },
+ { key: 'rating', label: 'Rating' },
+ { key: 'comment', label: 'Comment' },
+ { key: 'status', label: 'Status', render: (r) => (
+ <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${
+ r.status === 'APPROVED' ? 'bg-success/10 text-success' :
+ r.status === 'FLAGGED' ? 'bg-accent/10 text-accent' :
+ 'bg-error/10 text-error'
+ }`}>{r.status}</span>
+ ) },
+ {
+ key: 'action',
+ label: 'Moderate',
+ render: (r) => (
+ <select
+ value={r.status}
+ onChange={(e) => setConfirmModal({ id: r.id, action: e.target.value })}
+ className="rounded-lg border border-secondary/70 bg-white px-2 py-1 text-xs"
+ onClick={(e) => e.stopPropagation()}
+ >
+ <option value="APPROVED">Approve</option>
+ <option value="REJECTED">Reject</option>
+ <option value="FLAGGED">Flag</option>
+ </select>
+ ),
+ },
+ ]}
+ />
+
+ {confirmModal && (
+ <ConfirmModal
+ title="Moderate review"
+ message={`Set review to "${confirmModal.action}"?`}
+ confirmLabel="Update"
+ onConfirm={handleModerate}
+ onCancel={() => setConfirmModal(null)}
+ />
+ )}
+ </div>
+ )
 }
 
-export default Reviews
+export default AdminReviews

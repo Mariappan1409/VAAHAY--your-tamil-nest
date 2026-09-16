@@ -1,90 +1,77 @@
-import { useMemo, useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { Button, Card, Input } from '../../components/ui'
-import { AdminTable, StatusBadge } from '../../components/common'
-import { customers as customerData, formatINR } from '../../data/admin'
+import { useAuth } from '../../context/AuthContext'
+import {
+ getCustomers,
+ getCustomerById,
+ updateCustomerStatus,
+} from '../../services/adminService'
+import {
+ Button,
+ Card,
+ Input,
+ Select,
+} from '../../components/ui'
+import { AdminTable, StatusBadge, ConfirmModal } from '../../components/common'
 
-function Customers() {
-  const [query, setQuery] = useState('')
-  const [country, setCountry] = useState('all')
+function AdminCustomers() {
+ const { user } = useAuth()
+ const [customers, setCustomers] = useState([])
+ const [loading, setLoading] = useState(true)
+ const [search, setSearch] = useState('')
 
-  const filtered = useMemo(() => {
-    return customerData.filter((c) => {
-      const q = query.toLowerCase()
-      const matchQ =
-        !q ||
-        c.name.toLowerCase().includes(q) ||
-        c.email.toLowerCase().includes(q)
-      const matchC = country === 'all' || c.country === country
-      return matchQ && matchC
-    })
-  }, [query, country])
+ useEffect(() => {
+ if (!user) return
+ getCustomers({ search })
+ .then((data) => {
+ setCustomers(data.items || [])
+ setLoading(false)
+ })
+ .catch(() => setLoading(false))
+ }, [user, search])
 
-  return (
-    <div className="space-y-4">
-      <Card className="grid gap-3 p-4 md:grid-cols-3" hover={false}>
-        <Input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search customer or email"
-          containerClassName="md:col-span-2"
-        />
-        <select
-          value={country}
-          onChange={(e) => setCountry(e.target.value)}
-          className="h-11 rounded-lg border border-secondary/70 bg-white px-3 text-sm"
-        >
-          <option value="all">All countries</option>
-          {['India', 'USA', 'Malaysia', 'Singapore', 'Sri Lanka'].map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-      </Card>
+ if (loading) {
+ return (
+ <div className="flex items-center justify-center py-20">
+ <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+ </div>
+ )
+ }
 
-      <AdminTable
-        rows={filtered}
-        emptyMessage="No customers found."
-        columns={[
-          {
-            key: 'name',
-            label: 'Customer',
-            render: (r) => (
-              <Link to={`/admin/customers/${r.id}`} className="font-medium text-primary hover:underline">
-                {r.name}
-              </Link>
-            ),
-          },
-          { key: 'email', label: 'Email' },
-          { key: 'country', label: 'Country' },
-          { key: 'orders', label: 'Orders' },
-          { key: 'spent', label: 'Total spent', render: (r) => formatINR(r.spent) },
-          { key: 'joined', label: 'Joined' },
-          { key: 'status', label: 'Status', render: (r) => <StatusBadge status={r.status} /> },
-          {
-            key: 'actions',
-            label: 'Actions',
-            render: (r) => (
-              <Button to={`/admin/customers/${r.id}`} size="sm" variant="outline">
-                View
-              </Button>
-            ),
-          },
-        ]}
-        renderMobile={(r) => (
-          <Card className="p-3" hover={false}>
-            <Link to={`/admin/customers/${r.id}`} className="font-medium text-primary">
-              {r.name}
-            </Link>
-            <p className="mt-1 text-sm text-text-secondary">
-              {r.country} · {formatINR(r.spent)}
-            </p>
-          </Card>
-        )}
-      />
-    </div>
-  )
+ return (
+ <div className="space-y-4">
+ <Card className="p-4" hover={false}>
+ <Input
+ placeholder="Search by name or email…"
+ value={search}
+ onChange={(e) => setSearch(e.target.value)}
+ className="w-64"
+ />
+ </Card>
+
+ <AdminTable
+ rows={customers.map((c) => ({
+ id: c.id,
+ name: c.full_name,
+ email: c.email || '—',
+ phone: c.phone || '—',
+ status: c.status || 'ACTIVE',
+ joined: c.created_at ? new Date(c.created_at).toLocaleDateString('en-IN') : '—',
+ }))}
+ columns={[
+ { key: 'name', label: 'Name', render: (r) => (
+ <Link to={`/admin/customers/${r.id}`} className="font-medium text-primary hover:underline">
+ {r.name || '—'}
+ </Link>
+ ) },
+ { key: 'email', label: 'Email' },
+ { key: 'phone', label: 'Phone' },
+ { key: 'status', label: 'Status', render: (r) => <StatusBadge status={r.status} /> },
+ { key: 'joined', label: 'Joined' },
+ ]}
+ />
+ </div>
+ )
 }
 
-export default Customers
+export default AdminCustomers

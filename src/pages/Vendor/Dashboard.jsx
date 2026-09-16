@@ -57,25 +57,28 @@ function Dashboard() {
   }
 
   const {
-    store,
-    kpis,
-    salesSeries,
-    monthlySales,
-    topProducts,
-    recentOrders,
-    lowStock,
-    wallet,
-  } = data
+    store = {},
+    kpis = [],
+    salesSeries = [],
+    monthlySales = [],
+    topProducts = [],
+    recentOrders = [],
+    lowStock = [],
+    wallet = {},
+  } = data || {}
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-accent">
-            {store.storeName}
+            {store?.store_name || store?.storeName || 'Your store'}
           </p>
           <h2 className="mt-1 font-heading text-2xl text-text-primary sm:text-3xl">
-            Welcome back, {store.ownerName.split(' ')[0]}
+            Welcome back
+            {store?.ownerName || store?.owner_name
+              ? `, ${(store.ownerName || store.owner_name).split(' ')[0]}`
+              : ''}
           </h2>
           <p className="mt-1 text-sm text-text-secondary">
             Track sales, fulfil orders, and manage your VAAHAY store.
@@ -152,12 +155,12 @@ function Dashboard() {
           </div>
           <ul className="space-y-3">
             {[
-              ['Gross sales', wallet.grossSales],
-              ['Platform commission', wallet.commission],
-              ['Refunds', wallet.refunds],
-              ['Available balance', wallet.availableBalance],
-              ['Pending balance', wallet.pendingBalance],
-              ['Paid out', wallet.paidAmount],
+              ['Gross sales', wallet.grossSales || 0],
+              ['Platform commission', wallet.commission || 0],
+              ['Refunds', wallet.refunds || 0],
+              ['Available balance', wallet.availableBalance || 0],
+              ['Pending balance', wallet.pendingBalance || 0],
+              ['Paid out', wallet.paidAmount || 0],
             ].map(([label, value]) => (
               <li
                 key={label}

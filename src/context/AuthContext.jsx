@@ -18,8 +18,8 @@ export function AuthProvider({ children }) {
       loading,
       isAuthenticated: Boolean(user),
       isCustomer: user?.role === 'customer',
-      isSeller: user?.role === 'seller',
-      isAdmin: user?.role === 'admin',
+      isSeller: user?.role === 'vendor',
+      isAdmin: user?.role === 'super_admin',
       async login(credentials) {
         const session = await authService.login(credentials)
         setUser(session)

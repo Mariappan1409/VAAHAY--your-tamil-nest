@@ -8,7 +8,7 @@ import { useForm } from '../../hooks/useForm'
 function SellerLogin() {
   const { login } = useAuth()
   const navigate = useNavigate()
-  const form = useForm({ email: 'seller@vaahay.com', password: 'password123' })
+  const form = useForm({ email: 'seller@vaahay.com', password: 'Seller@123' })
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -18,11 +18,12 @@ function SellerLogin() {
       const session = await login({
         email: form.values.email,
         password: form.values.password,
-        expectedRole: 'seller',
       })
-      navigate(
-        session.sellerStatus === 'approved' ? '/vendor' : '/seller/status',
-      )
+      if (session.role !== 'vendor') {
+        throw new Error('This login is for seller accounts only.')
+      }
+      const status = (session.sellerStatus || session.vendor_status || 'APPROVED').toUpperCase()
+      navigate(status === 'APPROVED' ? '/vendor' : '/seller/status')
     } catch (error) {
       form.setError(error.message)
     } finally {
@@ -52,7 +53,7 @@ function SellerLogin() {
           </Link>
         </p>
         <p className="mt-3 text-center text-xs text-text-secondary">
-          Demo: seller@vaahay.com / password123
+          Demo: seller@vaahay.com / Seller@123
         </p>
       </Card>
     </PageWrapper>

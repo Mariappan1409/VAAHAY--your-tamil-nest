@@ -32,6 +32,7 @@ const navSections = [
     title: 'Marketplace',
     items: [
       { label: 'Products', to: '/admin/products', icon: Package },
+      { label: 'Inventory', to: '/admin/inventory', icon: ClipboardList },
       { label: 'Categories', to: '/admin/categories', icon: FolderTree },
       { label: 'Banners', to: '/admin/banners', icon: Image },
       { label: 'Content', to: '/admin/content', icon: FileText },

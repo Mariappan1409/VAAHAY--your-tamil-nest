@@ -1,73 +1,122 @@
-import { categories, mockReviews, products } from '../data/products'
-
-const delay = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms))
+import { get, post, put, del, upload } from '../utils/api'
 
 export async function getCategories() {
-  await delay()
-  return categories
+  const { data } = await get('/products/categories')
+  return data || []
 }
 
 export async function getProducts({
-  search = '',
-  category = '',
-  minPrice = 0,
-  maxPrice = Infinity,
-  inStockOnly = false,
-  sort = 'featured',
+  search,
+  category,
+  minPrice,
+  maxPrice,
+  inStockOnly,
+  sort,
+  page = 1,
+  limit = 20,
+  featured,
 } = {}) {
-  await delay()
+  const params = new URLSearchParams()
+  if (search) params.set('search', search)
+  if (category) params.set('category', category)
+  if (minPrice) params.set('minPrice', minPrice)
+  if (maxPrice) params.set('maxPrice', maxPrice)
+  if (inStockOnly) params.set('inStockOnly', 'true')
+  if (sort) params.set('sort', sort)
+  if (featured) params.set('featured', 'true')
+  params.set('page', String(page))
+  params.set('limit', String(limit))
 
-  let result = [...products]
-
-  if (search.trim()) {
-    const query = search.toLowerCase()
-    result = result.filter(
-      (product) =>
-        product.name.toLowerCase().includes(query) ||
-        product.description.toLowerCase().includes(query) ||
-        product.seller.toLowerCase().includes(query),
-    )
+  const result = await get(`/products?${params}`)
+  const payload = result.data
+  if (Array.isArray(payload)) {
+    return { items: payload, total: result.pagination?.total ?? payload.length }
   }
-
-  if (category) {
-    result = result.filter((product) => product.category === category)
+  return {
+    items: payload?.items || [],
+    total: payload?.total ?? result.pagination?.total ?? 0,
   }
-
-  result = result.filter(
-    (product) => product.price >= minPrice && product.price <= maxPrice,
-  )
-
-  if (inStockOnly) {
-    result = result.filter((product) => product.inStock)
-  }
-
-  switch (sort) {
-    case 'price-asc':
-      result.sort((a, b) => a.price - b.price)
-      break
-    case 'price-desc':
-      result.sort((a, b) => b.price - a.price)
-      break
-    case 'rating':
-      result.sort((a, b) => b.rating - a.rating)
-      break
-    default:
-      break
-  }
-
-  return result
 }
 
 export async function getProductById(id) {
-  await delay()
-  return products.find((product) => product.id === id) || null
+  const { data } = await get(`/products/${id}`)
+  return data
+}
+
+export async function getBanners() {
+  const { data } = await get('/banners')
+  return Array.isArray(data) ? data : data?.items || []
 }
 
 export async function getProductReviews(productId) {
-  await delay()
-  return mockReviews.filter((review) => review.productId === productId)
+  const { data } = await get(`/reviews/product/${productId}`)
+  return Array.isArray(data) ? data : data?.items || []
 }
 
-export function getCategoryName(categoryId) {
-  return categories.find((item) => item.id === categoryId)?.name || categoryId
+export async function submitProductReview({ productId, rating, comment, title, orderItemId }) {
+  const { data, message } = await post('/reviews', {
+    product_id: productId,
+    rating,
+    comment,
+    title: title || null,
+    order_item_id: orderItemId || null,
+  })
+  return { data, message }
 }
+
+export async function createProduct(productData) {
+  const { data } = await post('/products', productData)
+  return data
+}
+
+export async function updateProduct(id, body) {
+  const { data } = await put(`/products/${id}`, body)
+  return data
+}
+
+export async function getVendorProducts() {
+  const { data } = await get('/vendors/me/products')
+  if (Array.isArray(data)) return { items: data, total: data.length }
+  return data || { items: [], total: 0 }
+}
+
+export async function adminUpdateProductStatus(id, status, rejection_reason) {
+  const { data } = await put(`/admin/products/${id}/status`, {
+    status,
+    rejection_reason,
+  })
+  return data
+}
+
+export async function uploadProductImage(file, bucket = 'products') {
+  // Prefer base64 JSON upload (no multipart middleware required on server)
+  const base64 = await fileToBase64(file)
+  const { data } = await post('/upload/image', {
+    base64,
+    mime_type: file.type || 'image/jpeg',
+    bucket,
+    file_name: file.name,
+  })
+  return data
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const result = String(reader.result || '')
+      const comma = result.indexOf(',')
+      resolve(comma >= 0 ? result.slice(comma + 1) : result)
+    }
+    reader.onerror = reject
+    reader.readAsDataURL(file)
+  })
+}
+
+export function getCategoryName(categoryId, categories = []) {
+  if (!categoryId) return 'Uncategorized'
+  const found = categories.find((c) => c.id === categoryId)
+  return found?.name || 'Uncategorized'
+}
+
+export { upload }

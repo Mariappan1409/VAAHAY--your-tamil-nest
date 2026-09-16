@@ -1,236 +1,143 @@
-import { getStorage, setStorage, removeStorage } from '../utils/storage'
+import { get, post, put } from '../utils/api'
+import { setStorage, removeStorage, getStorage } from '../utils/storage'
 
-const USERS_KEY = 'vaahay_users'
 const SESSION_KEY = 'vaahay_session'
-const SELLER_APPS_KEY = 'vaahay_seller_applications'
+const TOKEN_KEY = 'vaahay_token'
 
-const delay = (ms = 400) => new Promise((resolve) => setTimeout(resolve, ms))
-
-function seedUsers() {
-  const existing = getStorage(USERS_KEY)
-  if (existing?.length) return existing
-
-  const seeded = [
-    {
-      id: 'u-customer',
-      name: 'Aanya Raman',
-      email: 'customer@vaahay.com',
-      password: 'password123',
-      role: 'customer',
-      emailVerified: true,
-      phone: '+1 555 0100',
-      createdAt: '2026-01-10',
-    },
-    {
-      id: 'u-seller',
-      name: 'Priya Selvam',
-      email: 'seller@vaahay.com',
-      password: 'password123',
-      role: 'seller',
-      emailVerified: true,
-      phone: '+1 555 0200',
-      sellerStatus: 'approved',
-      business: {
-        businessName: 'Nilgiri Botanics',
-        businessType: 'Wellness Brand',
-        gstNumber: 'GSTIN29XXXXX',
-        address: 'Coonoor, Tamil Nadu',
-      },
-      kyc: { idProof: 'uploaded', addressProof: 'uploaded', bankProof: 'uploaded' },
-      createdAt: '2026-01-12',
-    },
-    {
-      id: 'u-admin',
-      name: 'Super Admin',
-      email: 'admin@vaahay.com',
-      password: 'password123',
-      role: 'admin',
-      emailVerified: true,
-      createdAt: '2026-01-01',
-    },
-  ]
-
-  setStorage(USERS_KEY, seeded)
-  return seeded
+function buildSession(loginData, profile) {
+  return {
+    id: profile?.id || loginData?.user?.id,
+    authUserId: loginData?.user?.id,
+    email: loginData?.user?.email || profile?.email,
+    name: profile?.full_name || profile?.name || loginData?.user?.email,
+    full_name: profile?.full_name,
+    phone: profile?.phone,
+    role: profile?.role || 'customer',
+    token: loginData?.token,
+    refreshToken: loginData?.refreshToken,
+    sellerStatus: profile?.vendor_status || profile?.sellerStatus,
+    vendor_status: profile?.vendor_status,
+    vendorId: profile?.vendor_id,
+  }
 }
 
-function getUsers() {
-  return seedUsers()
-}
+export async function login({ email, password }) {
+  const { data: loginData } = await post('/auth/login', { email, password })
 
-function saveUsers(users) {
-  setStorage(USERS_KEY, users)
-}
-
-function publicUser(user) {
-  if (!user) return null
-  const { password, ...safe } = user
-  return safe
-}
-
-export async function login({ email, password, expectedRole }) {
-  await delay()
-  const user = getUsers().find(
-    (item) => item.email.toLowerCase() === email.toLowerCase(),
-  )
-
-  if (!user || user.password !== password) {
-    throw new Error('Invalid email or password.')
+  if (!loginData?.token) {
+    throw new Error('Login failed — no token returned.')
   }
 
-  if (expectedRole && user.role !== expectedRole) {
-    throw new Error(`This login is for ${expectedRole} accounts only.`)
+  // Persist token before /me so the Authorization header is available.
+  setStorage(TOKEN_KEY, loginData.token)
+
+  let profile
+  try {
+    const me = await get('/auth/me')
+    profile = me.data || {}
+  } catch (err) {
+    removeStorage(TOKEN_KEY)
+    removeStorage(SESSION_KEY)
+    throw new Error(
+      err.message || 'Login succeeded but profile could not be loaded. Account may be incomplete.',
+    )
   }
 
-  if (!user.emailVerified && user.role !== 'admin') {
-    throw new Error('Please verify your email before logging in.')
+  if (!profile?.role) {
+    removeStorage(TOKEN_KEY)
+    removeStorage(SESSION_KEY)
+    throw new Error('Login succeeded but no role was returned for this account.')
   }
 
-  const session = publicUser(user)
+  const session = buildSession(loginData, profile)
   setStorage(SESSION_KEY, session)
   return session
 }
 
 export async function registerCustomer({ name, email, password, phone }) {
-  await delay()
-  const users = getUsers()
-
-  if (users.some((user) => user.email.toLowerCase() === email.toLowerCase())) {
-    throw new Error('An account with this email already exists.')
-  }
-
-  const user = {
-    id: `u-${Date.now()}`,
-    name,
-    email,
-    password,
-    phone: phone || '',
-    role: 'customer',
-    emailVerified: false,
-    verificationCode: '123456',
-    createdAt: new Date().toISOString().slice(0, 10),
-  }
-
-  users.push(user)
-  saveUsers(users)
-  return { email: user.email, message: 'Registered. Use verification code 123456.' }
-}
-
-export async function verifyEmail({ email, code }) {
-  await delay()
-  const users = getUsers()
-  const index = users.findIndex(
-    (user) => user.email.toLowerCase() === email.toLowerCase(),
-  )
-
-  if (index === -1) throw new Error('Account not found.')
-  if (users[index].verificationCode !== code) {
-    throw new Error('Invalid verification code.')
-  }
-
-  users[index].emailVerified = true
-  delete users[index].verificationCode
-  saveUsers(users)
-  return { message: 'Email verified successfully.' }
-}
-
-export async function requestPasswordReset({ email }) {
-  await delay()
-  const users = getUsers()
-  const index = users.findIndex(
-    (user) => user.email.toLowerCase() === email.toLowerCase(),
-  )
-
-  if (index === -1) throw new Error('No account found with that email.')
-
-  users[index].resetToken = 'reset-123456'
-  saveUsers(users)
-  return {
-    email,
-    message: 'Reset instructions sent. Use token reset-123456.',
-  }
-}
-
-export async function resetPassword({ email, token, password }) {
-  await delay()
-  const users = getUsers()
-  const index = users.findIndex(
-    (user) => user.email.toLowerCase() === email.toLowerCase(),
-  )
-
-  if (index === -1) throw new Error('Account not found.')
-  if (users[index].resetToken !== token) {
-    throw new Error('Invalid or expired reset token.')
-  }
-
-  users[index].password = password
-  delete users[index].resetToken
-  saveUsers(users)
-  return { message: 'Password updated successfully.' }
-}
-
-export async function updateProfile(userId, updates) {
-  await delay()
-  const users = getUsers()
-  const index = users.findIndex((user) => user.id === userId)
-  if (index === -1) throw new Error('User not found.')
-
-  users[index] = {
-    ...users[index],
-    ...updates,
-    password: users[index].password,
-    role: users[index].role,
-    id: users[index].id,
-  }
-
-  saveUsers(users)
-  const session = publicUser(users[index])
-  setStorage(SESSION_KEY, session)
-  return session
-}
-
-export async function registerSeller({
-  name,
-  email,
-  password,
-  phone,
-  business,
-  kyc,
-}) {
-  await delay()
-  const users = getUsers()
-
-  if (users.some((user) => user.email.toLowerCase() === email.toLowerCase())) {
-    throw new Error('An account with this email already exists.')
-  }
-
-  const user = {
-    id: `s-${Date.now()}`,
+  const { data } = await post('/auth/register', {
     name,
     email,
     password,
     phone,
-    role: 'seller',
-    emailVerified: true,
-    sellerStatus: 'pending',
-    business,
-    kyc,
-    createdAt: new Date().toISOString().slice(0, 10),
-  }
-
-  users.push(user)
-  saveUsers(users)
-
-  const applications = getStorage(SELLER_APPS_KEY, [])
-  applications.push({
-    userId: user.id,
-    businessName: business.businessName,
-    status: 'pending',
-    submittedAt: user.createdAt,
+    role: 'customer',
   })
-  setStorage(SELLER_APPS_KEY, applications)
+  return data
+}
 
-  const session = publicUser(user)
+export async function registerSeller({ name, email, password, phone, business, kyc }) {
+  await post('/auth/register', {
+    name,
+    email,
+    password,
+    phone,
+    role: 'vendor',
+  })
+
+  // Auto-login so vendor registration can continue authenticated
+  const session = await login({ email, password })
+
+  const storeName = business?.businessName || business?.store_name || name
+  const { data: vendor, message } = await post('/vendors/register', {
+    store_name: storeName,
+    business_name: storeName,
+    business_type: business?.businessType || business?.business_type,
+    description: business?.description || null,
+    gst_number: business?.gstNumber || business?.gst_number,
+    tax_number: business?.gstNumber || business?.gst_number || business?.tax_number,
+    address: business?.address,
+    city: business?.city,
+    state: business?.state,
+    country: business?.country || 'India',
+    pincode: business?.pincode,
+    kyc,
+  })
+
+  // Refresh session with PENDING vendor status
+  const me = await get('/auth/me')
+  const profile = me.data || {}
+  const updated = buildSession(
+    {
+      user: { id: session.authUserId, email: session.email },
+      token: session.token,
+      refreshToken: session.refreshToken,
+    },
+    {
+      ...profile,
+      vendor_id: vendor?.id || profile.vendor_id,
+      vendor_status: vendor?.status || profile.vendor_status || 'PENDING',
+    },
+  )
+  updated.registrationMessage =
+    message || 'Registration successful. Your seller account is waiting for approval.'
+  setStorage(SESSION_KEY, updated)
+  return updated
+}
+
+export async function verifyEmail({ email, code }) {
+  return post('/auth/verify-email', { email, code })
+}
+
+export async function requestPasswordReset({ email }) {
+  return post('/auth/forgot-password', { email })
+}
+
+export async function resetPassword({ email, token, password }) {
+  return post('/auth/reset-password', { email, token, password })
+}
+
+export async function updateProfile(_userId, updates) {
+  const { data } = await put('/auth/me', {
+    name: updates.name || updates.full_name,
+    phone: updates.phone,
+  })
+  const session = {
+    ...getStorage(SESSION_KEY),
+    ...buildSession(
+      { user: { id: getStorage(SESSION_KEY)?.authUserId }, token: getStorage(TOKEN_KEY) },
+      data,
+    ),
+  }
   setStorage(SESSION_KEY, session)
   return session
 }
@@ -241,9 +148,5 @@ export function getSession() {
 
 export function logout() {
   removeStorage(SESSION_KEY)
-}
-
-export function getSellerApplication(userId) {
-  const applications = getStorage(SELLER_APPS_KEY, [])
-  return applications.find((item) => item.userId === userId) || null
+  removeStorage(TOKEN_KEY)
 }

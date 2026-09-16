@@ -8,18 +8,20 @@ import { useForm } from '../../hooks/useForm'
 function AdminLogin() {
   const { login } = useAuth()
   const navigate = useNavigate()
-  const form = useForm({ email: 'admin@vaahay.com', password: 'password123' })
+  const form = useForm({ email: 'admin@vaahay.com', password: 'Admin@123' })
 
   async function handleSubmit(event) {
     event.preventDefault()
     form.setError('')
     form.setLoading(true)
     try {
-      await login({
+      const session = await login({
         email: form.values.email,
         password: form.values.password,
-        expectedRole: 'admin',
       })
+      if (session.role !== 'super_admin') {
+        throw new Error('This login is for Super Admin accounts only.')
+      }
       navigate('/admin')
     } catch (error) {
       form.setError(error.message)
@@ -49,7 +51,7 @@ function AdminLogin() {
           </Button>
         </form>
         <p className="mt-3 text-center text-xs text-text-secondary">
-          Demo: admin@vaahay.com / password123
+          Demo: admin@vaahay.com / Admin@123
         </p>
       </Card>
     </PageWrapper>

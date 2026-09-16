@@ -110,16 +110,6 @@ export function Payouts() {
   )
 }
 
-export function Notifications() {
-  return (
-    <VendorComingSoon
-      title="Notifications"
-      description="Orders, stock alerts, product approvals, payouts, and new reviews."
-      stage="7"
-    />
-  )
-}
-
 export function Settings() {
   return (
     <VendorComingSoon

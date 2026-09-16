@@ -45,6 +45,7 @@ import {
   Categories as AdminCategories,
   Orders as AdminOrders,
   OrderDetail,
+  Inventory as AdminInventory,
   Commissions,
   Withdrawals,
   Customers,
@@ -62,6 +63,7 @@ import {
   Dashboard as VendorDashboard,
   Store as VendorStore,
   Products as VendorProducts,
+  AddProduct,
   Inventory as VendorInventory,
   Orders as VendorOrders,
   OrderDetail as VendorOrderDetail,
@@ -103,7 +105,7 @@ function AppRoutes() {
         <Route
           path="seller/status"
           element={
-            <ProtectedRoute roles={['seller']}>
+            <ProtectedRoute roles={['vendor']}>
               <SellerApprovalStatus />
             </ProtectedRoute>
           }
@@ -144,7 +146,7 @@ function AppRoutes() {
         <Route
           path="profile"
           element={
-            <ProtectedRoute roles={['customer', 'seller', 'admin']}>
+            <ProtectedRoute roles={['customer', 'vendor', 'super_admin']}>
               <Profile />
             </ProtectedRoute>
           }
@@ -173,7 +175,7 @@ function AppRoutes() {
       <Route
         path="/admin"
         element={
-          <ProtectedRoute roles={['admin']}>
+          <ProtectedRoute roles={['super_admin']}>
             <AdminLayout />
           </ProtectedRoute>
         }
@@ -189,6 +191,7 @@ function AppRoutes() {
         />
         <Route path="products" element={<Products />} />
         <Route path="products/:productId" element={<ProductReview />} />
+        <Route path="inventory" element={<AdminInventory />} />
         <Route path="categories" element={<AdminCategories />} />
         <Route path="orders" element={<AdminOrders />} />
         <Route path="orders/:orderId" element={<OrderDetail />} />
@@ -210,7 +213,7 @@ function AppRoutes() {
       <Route
         path="/vendor"
         element={
-          <ProtectedRoute roles={['seller']} requireSellerApproved>
+          <ProtectedRoute roles={['vendor']} requireSellerApproved>
             <VendorLayout />
           </ProtectedRoute>
         }
@@ -219,6 +222,8 @@ function AppRoutes() {
         <Route path="dashboard" element={<Navigate to="/vendor" replace />} />
         <Route path="store" element={<VendorStore />} />
         <Route path="products" element={<VendorProducts />} />
+ <Route path="products/add" element={<AddProduct />} />
+ <Route path="products/edit/:id" element={<AddProduct />} />
         <Route path="inventory" element={<VendorInventory />} />
         <Route path="orders" element={<VendorOrders />} />
         <Route path="orders/:orderId" element={<VendorOrderDetail />} />

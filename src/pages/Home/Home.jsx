@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Baby,
@@ -18,15 +18,11 @@ import {
   Utensils,
 } from 'lucide-react'
 import { Container } from '../../components/layout'
-import { Banner, Button, Card, Input } from '../../components/ui'
+import { Banner, Button, Card } from '../../components/ui'
 import ProductCard from '../../components/products/ProductCard'
-import { products } from '../../data/products'
-import {
-  heroBanners,
-  popularCollections,
-  quickCategories,
-  vendors,
-} from '../../data/marketplace'
+import { LoadingSpinner } from '../../components/common'
+import { getBanners, getCategories, getProducts } from '../../services/productService'
+import { popularCollections } from '../../data/marketplace'
 import { shuffle } from '../../utils/shuffle'
 import { cn } from '../../utils/cn'
 
@@ -45,43 +41,138 @@ const iconMap = {
   Baby,
 }
 
+const tones = ['heritage', 'wellness', 'eco', 'market']
+
+function mapBanner(b, index) {
+  return {
+    id: b.id,
+    title: b.title,
+    subtitle: b.description || b.subtitle || '',
+    cta: b.cta_text || 'Shop Now',
+    to: b.cta_link || '/shop',
+    image: b.image_url,
+    tone: tones[index % tones.length],
+    label: 'VAAHAY Collection',
+    alt: b.title,
+  }
+}
+
 function Home() {
-  // Shuffle once per mount so trending changes on refresh
-  const trending = useMemo(() => shuffle(products).slice(0, 8), [])
-  const todaysPicks = useMemo(() => shuffle(products).slice(0, 8), [])
-  const flashDeals = useMemo(
-    () => products.filter((item) => item.flashDeal),
-    [],
+  const [loading, setLoading] = useState(true)
+  const [products, setProducts] = useState([])
+  const [banners, setBanners] = useState([])
+  const [categories, setCategories] = useState([])
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    ;(async () => {
+      setLoading(true)
+      setError('')
+      try {
+        const [productRes, bannerRes, categoryRes] = await Promise.all([
+          getProducts({ limit: 40, sort: 'newest' }),
+          getBanners().catch(() => []),
+          getCategories().catch(() => []),
+        ])
+        if (!active) return
+        setProducts(productRes.items || [])
+        setBanners((bannerRes || []).map(mapBanner))
+        setCategories(categoryRes || [])
+      } catch (err) {
+        if (active) setError(err.message || 'Failed to load marketplace')
+      } finally {
+        if (active) setLoading(false)
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const featured = useMemo(
+    () => products.filter((p) => p.is_featured).slice(0, 8),
+    [products],
   )
-  const newArrivals = useMemo(
-    () => products.filter((item) => item.newArrival).slice(0, 8),
-    [],
-  )
+  const trending = useMemo(() => shuffle([...products]).slice(0, 8), [products])
+  const todaysPicks = useMemo(() => shuffle([...products]).slice(0, 8), [products])
+  const newArrivals = useMemo(() => products.slice(0, 8), [products])
   const bestSellers = useMemo(
-    () => products.filter((item) => item.bestSeller).slice(0, 8),
-    [],
+    () => [...products].sort((a, b) => (b.average_rating || 0) - (a.average_rating || 0)).slice(0, 8),
+    [products],
   )
-  const recentlyViewed = useMemo(() => shuffle(products).slice(0, 4), [])
+  const wellness = useMemo(
+    () =>
+      products
+        .filter((p) =>
+          String(p.category?.name || p.categoryName || '')
+            .toLowerCase()
+            .includes('wellness'),
+        )
+        .slice(0, 8),
+    [products],
+  )
+  const heritage = useMemo(
+    () =>
+      products
+        .filter((p) =>
+          /heritage|traditional|tamil/i.test(
+            `${p.name} ${p.category?.name || ''} ${p.short_description || ''}`,
+          ),
+        )
+        .slice(0, 8),
+    [products],
+  )
+
+  const categoryCards = (categories.length
+    ? categories.slice(0, 10)
+    : popularCollections
+  ).map((c, i) => ({
+    id: c.id || c.slug || i,
+    name: c.name,
+    to: c.slug ? `/shop?category=${c.id || c.slug}` : c.to || '/shop',
+    icon: Object.keys(iconMap)[i % Object.keys(iconMap).length],
+  }))
+
+  if (loading) {
+    return <LoadingSpinner className="min-h-[50vh]" label="Loading marketplace" />
+  }
 
   return (
     <div className="pb-8">
-      {/* Hero Banner Slider */}
       <section className="pt-3 sm:pt-4">
         <Container>
-          <Banner slides={heroBanners} />
+          {banners.length > 0 ? (
+            <Banner slides={banners} />
+          ) : (
+            <Banner
+              slides={[
+                {
+                  id: 'fallback',
+                  title: 'Your Tamil Nest',
+                  subtitle: 'Heritage products from independent Indian vendors.',
+                  cta: 'Shop Now',
+                  to: '/shop',
+                  tone: 'heritage',
+                  label: 'VAAHAY',
+                },
+              ]}
+            />
+          )}
         </Container>
       </section>
 
-      {/* Quick Categories */}
+      {error && (
+        <Container>
+          <p className="mt-4 rounded-lg bg-error/10 px-4 py-3 text-sm text-error">{error}</p>
+        </Container>
+      )}
+
       <section className="section-marketplace">
         <Container>
-          <SectionHeader
-            title="Shop by category"
-            actionLabel="All categories"
-            actionTo="/categories"
-          />
+          <SectionHeader title="Shop by category" actionLabel="All categories" actionTo="/categories" />
           <div className="scroll-rail lg:grid lg:grid-cols-6 lg:gap-3 lg:overflow-visible">
-            {quickCategories.map((category) => {
+            {categoryCards.map((category) => {
               const Icon = iconMap[category.icon] || Store
               return (
                 <Link
@@ -92,9 +183,7 @@ function Home() {
                   <div className="placeholder-media mx-auto mb-2 flex h-14 w-14 items-center justify-center rounded-xl text-primary sm:h-16 sm:w-16">
                     <Icon className="h-6 w-6 sm:h-7 sm:w-7" />
                   </div>
-                  <p className="text-xs font-medium text-text-primary sm:text-sm">
-                    {category.name}
-                  </p>
+                  <p className="text-xs font-medium text-text-primary sm:text-sm">{category.name}</p>
                 </Link>
               )
             })}
@@ -102,259 +191,126 @@ function Home() {
         </Container>
       </section>
 
-      {/* Today's Picks */}
-      <section className="section-marketplace bg-white/50">
-        <Container>
-          <SectionHeader
-            title="Today's picks"
-            actionLabel="View all"
-            actionTo="/shop"
-          />
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-            {todaysPicks.slice(0, 4).map((product) => (
-              <ProductCard key={`pick-${product.id}`} product={product} />
-            ))}
-          </div>
-        </Container>
-      </section>
+      <ProductGridSection
+        title="Featured products"
+        actionTo="/shop"
+        products={(featured.length ? featured : todaysPicks).slice(0, 4)}
+        categories={categories}
+        tinted
+      />
 
-      {/* Flash Deals */}
+      <ProductGridSection
+        title="Today's picks"
+        actionTo="/shop"
+        products={todaysPicks.slice(0, 4)}
+        categories={categories}
+      />
+
       <section className="section-marketplace">
         <Container>
           <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
             <div>
               <div className="mb-1 inline-flex items-center gap-2 rounded-md bg-accent/15 px-2.5 py-1 text-xs font-medium text-accent">
                 <Timer className="h-3.5 w-3.5" />
-                Flash deals
+                Discover more
               </div>
               <h2 className="font-heading text-2xl text-text-primary sm:text-3xl">
-                Limited-time offers
+                Fresh from our vendors
               </h2>
             </div>
-            <CountdownPlaceholder />
           </div>
           <div className="scroll-rail">
-            {flashDeals.map((product) => (
-              <ProductCard
-                key={`flash-${product.id}`}
-                product={product}
-                compact
-              />
+            {trending.map((product) => (
+              <ProductCard key={`trend-${product.id}`} product={product} compact categories={categories} />
             ))}
           </div>
         </Container>
       </section>
 
-      {/* Trending */}
-      <ProductGridSection
-        title="Trending products"
-        actionTo="/shop?sort=rating"
-        products={trending.slice(0, 4)}
-        tinted
-      />
-
-      {/* New Arrivals */}
       <ProductGridSection
         title="New arrivals"
         actionTo="/shop"
         products={newArrivals.slice(0, 4)}
-      />
-
-      {/* Best Sellers */}
-      <ProductGridSection
-        title="Best sellers"
-        actionTo="/shop?sort=rating"
-        products={bestSellers.slice(0, 4)}
+        categories={categories}
         tinted
       />
 
-      {/* Featured Vendors — marketplace signal */}
-      <section className="section-marketplace">
-        <Container>
-          <SectionHeader
-            title="Featured vendors"
-            subtitle="Independent stores selling on VAAHAY"
-            actionLabel="Become a seller"
-            actionTo="/become-seller"
-          />
-          <div className="scroll-rail md:grid md:grid-cols-2 md:gap-4 md:overflow-visible lg:grid-cols-3">
-            {vendors.map((vendor) => (
-              <Card
-                key={vendor.id}
-                className="w-[260px] sm:w-[280px] md:w-auto"
-              >
-                <div className="flex items-start gap-3">
-                  <div className="placeholder-media flex h-14 w-14 shrink-0 items-center justify-center rounded-xl font-heading text-lg text-primary">
-                    {vendor.initials}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h3 className="truncate font-heading text-xl text-text-primary">
-                      {vendor.name}
-                    </h3>
-                    <p className="mt-0.5 text-xs text-text-secondary">
-                      {vendor.location}
-                    </p>
-                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-secondary">
-                      <span className="inline-flex items-center gap-1 text-accent">
-                        <Star className="h-3.5 w-3.5 fill-accent" />
-                        {vendor.rating} store rating
-                      </span>
-                      <span>{vendor.products} products</span>
-                    </div>
-                  </div>
-                </div>
-                <Button
-                  to={`/shop?q=${encodeURIComponent(vendor.name)}`}
-                  variant="outline"
-                  className="mt-4 min-h-11 w-full"
-                  size="sm"
-                >
-                  <Store className="h-4 w-4" />
-                  Visit store
-                </Button>
-              </Card>
-            ))}
-          </div>
-        </Container>
-      </section>
+      <ProductGridSection
+        title="Best sellers"
+        actionTo="/shop"
+        products={bestSellers.slice(0, 4)}
+        categories={categories}
+      />
 
-      {/* Popular Collections */}
-      <section className="section-marketplace bg-white/50">
-        <Container>
-          <SectionHeader title="Popular collections" actionTo="/categories" />
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {popularCollections.map((collection, index) => (
-              <Link key={collection.id} to={collection.to} className="group">
-                <div
-                  className={cn(
-                    'relative overflow-hidden rounded-xl px-5 py-8 text-white shadow-soft transition duration-200 group-hover:-translate-y-0.5 group-hover:shadow-card sm:min-h-[140px]',
-                    index % 3 === 0 && 'bg-primary',
-                    index % 3 === 1 && 'bg-accent',
-                    index % 3 === 2 && 'bg-[#3d6b5d]',
-                  )}
-                >
-                  <div
-                    className="pointer-events-none absolute inset-0 opacity-25"
-                    style={{
-                      backgroundImage:
-                        'radial-gradient(circle at 85% 20%, rgba(255,255,255,0.35), transparent 40%)',
-                    }}
-                    aria-hidden="true"
-                  />
-                  <p className="relative text-xs uppercase tracking-[0.16em] text-secondary">
-                    Collection
-                  </p>
-                  <h3 className="relative mt-2 font-heading text-2xl">
-                    {collection.name}
-                  </h3>
-                  <p className="relative mt-1 text-sm text-white/85">
-                    {collection.subtitle}
-                  </p>
-                </div>
-              </Link>
-            ))}
-          </div>
-        </Container>
-      </section>
+      {(heritage.length > 0 || wellness.length > 0) && (
+        <>
+          {heritage.length > 0 && (
+            <ProductGridSection
+              title="Tamil heritage"
+              actionTo="/shop"
+              products={heritage.slice(0, 4)}
+              categories={categories}
+              tinted
+            />
+          )}
+          {wellness.length > 0 && (
+            <ProductGridSection
+              title="Wellness"
+              actionTo="/shop"
+              products={wellness.slice(0, 4)}
+              categories={categories}
+            />
+          )}
+        </>
+      )}
 
-      {/* Recently Viewed Placeholder */}
-      <section className="section-marketplace">
+      {!products.length && (
         <Container>
-          <SectionHeader
-            title="Recently viewed"
-            subtitle="Placeholder — based on your browsing soon"
-          />
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-            {recentlyViewed.map((product) => (
-              <ProductCard key={`recent-${product.id}`} product={product} />
-            ))}
-          </div>
-        </Container>
-      </section>
-
-      {/* Simple Newsletter */}
-      <section className="section-marketplace pb-2">
-        <Container>
-          <Card className="flex flex-col items-stretch gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 className="font-heading text-2xl text-text-primary">
-                Stay in the loop
-              </h2>
-              <p className="mt-1 text-sm text-text-secondary">
-                New drops from independent sellers, weekly.
-              </p>
-            </div>
-            <form
-              className="flex w-full flex-col gap-2 sm:max-w-md sm:flex-row"
-              onSubmit={(event) => event.preventDefault()}
-            >
-              <Input
-                type="email"
-                name="home-newsletter"
-                placeholder="Email address"
-                aria-label="Email for newsletter"
-                containerClassName="flex-1"
-              />
-              <Button type="submit" variant="secondary" className="min-h-11">
-                Subscribe
-              </Button>
-            </form>
+          <Card className="mt-6 p-8 text-center" hover={false}>
+            <Store className="mx-auto h-10 w-10 text-primary" />
+            <h3 className="mt-3 font-heading text-2xl">No products available yet.</h3>
+            <p className="mt-2 text-sm text-text-secondary">
+              Approved products from vendors and Super Admin will appear here.
+            </p>
+            <Button to="/shop" className="mt-4">
+              Open shop
+            </Button>
           </Card>
         </Container>
-      </section>
+      )}
     </div>
   )
 }
 
-function SectionHeader({ title, subtitle, actionLabel = 'See all', actionTo }) {
+function SectionHeader({ title, subtitle, actionLabel, actionTo }) {
   return (
-    <div className="mb-4 flex items-end justify-between gap-3 sm:mb-5">
+    <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h2 className="font-heading text-2xl text-text-primary sm:text-3xl">
-          {title}
-        </h2>
-        {subtitle ? (
-          <p className="mt-1 text-sm text-text-secondary">{subtitle}</p>
-        ) : null}
+        <h2 className="font-heading text-2xl text-text-primary sm:text-3xl">{title}</h2>
+        {subtitle && <p className="mt-1 text-sm text-text-secondary">{subtitle}</p>}
       </div>
-      {actionTo ? (
-        <Link
-          to={actionTo}
-          className="shrink-0 text-sm font-medium text-primary transition hover:underline"
-        >
+      {actionLabel && actionTo && (
+        <Button to={actionTo} variant="outline" size="sm">
           {actionLabel}
-        </Link>
-      ) : null}
+        </Button>
+      )}
     </div>
   )
 }
 
-function ProductGridSection({ title, products: list, actionTo, tinted = false }) {
+function ProductGridSection({ title, actionTo, products, categories, tinted }) {
+  if (!products?.length) return null
   return (
     <section className={cn('section-marketplace', tinted && 'bg-white/50')}>
       <Container>
-        <SectionHeader title={title} actionTo={actionTo} />
+        <SectionHeader title={title} actionLabel="View all" actionTo={actionTo} />
         <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-          {list.map((product) => (
-            <ProductCard key={`${title}-${product.id}`} product={product} />
+          {products.map((product) => (
+            <ProductCard key={`${title}-${product.id}`} product={product} categories={categories} />
           ))}
         </div>
       </Container>
     </section>
-  )
-}
-
-function CountdownPlaceholder() {
-  const [time] = useState({ h: '08', m: '42', s: '15' })
-
-  return (
-    <div className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-white">
-      <Timer className="h-4 w-4 text-secondary" />
-      <span className="text-xs uppercase tracking-wide text-secondary">Ends in</span>
-      <span className="font-medium tabular-nums">
-        {time.h}:{time.m}:{time.s}
-      </span>
-    </div>
   )
 }
 

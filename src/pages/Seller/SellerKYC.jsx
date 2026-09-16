@@ -45,7 +45,7 @@ function SellerKYC() {
       })
       navigate('/seller/status')
     } catch (error) {
-      form.setError(error.message)
+      form.setError(error.message || 'Registration failed')
     } finally {
       form.setLoading(false)
     }
