@@ -3,7 +3,7 @@ import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { Bell, Heart, Menu, ShoppingBag, User, X } from 'lucide-react'
 import { theme } from '../../styles/theme'
 import Container from './Container'
-import { SearchBar } from '../common'
+import SearchBar from '../common/SearchBar'
 import { cn } from '../../utils/cn'
 import { useAuth } from '../../context/AuthContext'
 import { useCart } from '../../context/CartContext'
@@ -30,15 +30,18 @@ function Navbar() {
       return
     }
     let cancelled = false
-    getNotifications()
-      .then((r) => {
-        if (!cancelled) setNotifUnread(r.unreadCount || 0)
-      })
-      .catch(() => {
-        if (!cancelled) setNotifUnread(0)
-      })
+    const timer = window.setTimeout(() => {
+      getNotifications()
+        .then((r) => {
+          if (!cancelled) setNotifUnread(r.unreadCount || 0)
+        })
+        .catch(() => {
+          if (!cancelled) setNotifUnread(0)
+        })
+    }, 1200)
     return () => {
       cancelled = true
+      window.clearTimeout(timer)
     }
   }, [isAuthenticated, user?.role])
 

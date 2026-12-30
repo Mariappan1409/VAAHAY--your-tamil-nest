@@ -1,6 +1,9 @@
+import { memo } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Eye, Heart, Minus, Plus, ShoppingBag, Star, Store, Truck } from 'lucide-react'
-import { Badge, Button, Card } from '../ui'
+import Badge from '../ui/Badge'
+import Button from '../ui/Button'
+import Card from '../ui/Card'
 import { useCart } from '../../context/CartContext'
 import { useWishlist } from '../../context/WishlistContext'
 import { getCategoryName } from '../../services/productService'
@@ -14,9 +17,12 @@ function ProductCard({ product, className = '', compact = false, categories = []
  const sellerName = product.seller || product.vendor?.store_name || 'VAAHAY Seller'
  const inStock = product.inStock ?? (Number(product.stock) > 0)
  const price = Number(product.price) || 0
- const compare = Number(product.compare_price || product.originalPrice) || 0
- const rating = product.rating || product.average_rating || 4.5
- const reviews = product.reviews || product.review_count || 0
+ const compare = Number(product.compare_price || product.compare_at_price || product.originalPrice) || 0
+ const discount =
+   product.discount ||
+   (compare > price && compare > 0 ? Math.round(((compare - price) / compare) * 100) : 0)
+ const rating = Number(product.average_rating ?? product.rating ?? 0)
+ const reviews = Number(product.review_count ?? product.reviews ?? 0)
  const stock = Number(product.stock ?? 0)
  const cartItem = items.find((i) => i.id === product.id)
  const quantity = Number(cartItem?.quantity) || 0
@@ -90,8 +96,11 @@ function ProductCard({ product, className = '', compact = false, categories = []
  <img
  src={product.image_url || product.image || product.images?.[0]?.image_url}
  alt={product.name}
+ width={480}
+ height={360}
  className="h-full w-full object-cover"
  loading="lazy"
+ decoding="async"
  />
  ) : (
  <div className="placeholder-media flex h-full w-full items-center justify-center rounded-none">
@@ -101,9 +110,9 @@ function ProductCard({ product, className = '', compact = false, categories = []
  </div>
  </Link>
 
- {product.discount ? (
+ {discount ? (
  <Badge variant="accent" className="absolute left-2.5 top-2.5">
- -{product.discount}%
+ -{discount}%
  </Badge>
  ) : product.tag ? (
  <Badge variant="secondary" className="absolute left-2.5 top-2.5">
@@ -233,4 +242,4 @@ function ProductCard({ product, className = '', compact = false, categories = []
  )
 }
 
-export default ProductCard
+export default memo(ProductCard)

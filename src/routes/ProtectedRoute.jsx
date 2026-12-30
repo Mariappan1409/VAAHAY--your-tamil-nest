@@ -1,6 +1,6 @@
 import { Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { LoadingSpinner } from '../components/common'
+import LoadingSpinner from '../components/common/LoadingSpinner'
 
 /**
  * roles use DB values: customer | vendor | super_admin
@@ -41,8 +41,7 @@ function ProtectedRoute({ children, roles, requireSellerApproved = false }) {
     )
   }
 
-  // Wrong role: do NOT dump customers/sellers on Home — send to the matching login
-  // so checkout return path is preserved after the correct account signs in.
+  // Wrong role: redirect to the matching login with a role-appropriate message
   if (allowed.length && !allowed.includes(userRole)) {
     const loginPath = allowed.includes('customer')
       ? '/login'
@@ -51,13 +50,20 @@ function ProtectedRoute({ children, roles, requireSellerApproved = false }) {
         : allowed.includes('super_admin')
           ? '/admin/login'
           : '/login'
+    const authMessage = allowed.includes('super_admin')
+      ? 'Please sign in with a Super Admin account to access this area.'
+      : allowed.includes('vendor')
+        ? 'Please sign in with an approved seller account to access the vendor panel.'
+        : location.pathname.startsWith('/checkout')
+          ? 'Please sign in with a customer account to continue checkout.'
+          : 'Please sign in with a customer account to access this page.'
     return (
       <Navigate
         to={loginPath}
         replace
         state={{
           from: `${location.pathname}${location.search || ''}`,
-          authMessage: 'Please sign in with a customer account to continue checkout.',
+          authMessage,
         }}
       />
     )
@@ -66,8 +72,7 @@ function ProtectedRoute({ children, roles, requireSellerApproved = false }) {
   if (
     requireSellerApproved &&
     userRole === 'vendor' &&
-    user.sellerStatus &&
-    !['APPROVED', 'approved'].includes(user.sellerStatus)
+    !['APPROVED', 'approved'].includes(user?.sellerStatus || user?.vendor_status || '')
   ) {
     return <Navigate to="/seller/status" replace />
   }

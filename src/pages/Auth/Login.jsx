@@ -1,17 +1,50 @@
+import { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { PageWrapper } from '../../components/layout'
 import { Alert } from '../../components/common'
+import { AuthOrDivider, GoogleSignInButton } from '../../components/auth/GoogleSignInButton'
 import { Button, Card, Input } from '../../components/ui'
 import { useAuth } from '../../context/AuthContext'
 import { useForm } from '../../hooks/useForm'
 
 function Login() {
- const { login } = useAuth()
+ const { login, loginWithGoogle, authError } = useAuth()
  const navigate = useNavigate()
  const location = useLocation()
  const from = location.state?.from || '/'
  const authMessage = location.state?.authMessage || ''
- const form = useForm({ email: 'aanya@vaahay.com', password: 'Customer@123' })
+ const form = useForm({ email: '', password: '' })
+ const [googleLoading, setGoogleLoading] = useState(false)
+
+ function goAfterLogin(session) {
+ const role = String(session?.role || 'customer').toLowerCase()
+ if (role === 'super_admin') {
+ navigate('/admin', { replace: true })
+ } else if (role === 'vendor') {
+ const status = (session.sellerStatus || 'PENDING').toUpperCase()
+ navigate(status === 'APPROVED' ? '/vendor' : '/seller/status', { replace: true })
+ } else {
+ const dest =
+ from && from !== '/' && !from.startsWith('/admin') && !from.startsWith('/vendor') && !from.startsWith('/seller')
+ ? from
+ : '/'
+ navigate(dest, { replace: true })
+ }
+ }
+
+ async function handleGoogle() {
+ form.setError('')
+ setGoogleLoading(true)
+ try {
+ const session = await loginWithGoogle()
+ goAfterLogin(session)
+ } catch (error) {
+ if (error?.code === 'auth/redirect-started') return
+ form.setError(error.message)
+ } finally {
+ setGoogleLoading(false)
+ }
+ }
 
  async function handleSubmit(event) {
  event.preventDefault()
@@ -22,19 +55,7 @@ function Login() {
  email: form.values.email,
  password: form.values.password,
  })
- const role = String(session?.role || 'customer').toLowerCase()
- if (role === 'super_admin') {
- navigate('/admin', { replace: true })
- } else if (role === 'vendor') {
- navigate('/vendor', { replace: true })
- } else {
- // Return customers to checkout (or other protected page) after login
- const dest =
- from && from !== '/' && !from.startsWith('/admin') && !from.startsWith('/vendor') && !from.startsWith('/seller')
- ? from
- : '/'
- navigate(dest, { replace: true })
- }
+ goAfterLogin(session)
  } catch (error) {
  form.setError(error.message)
  } finally {
@@ -49,9 +70,13 @@ function Login() {
  narrow
  >
  <Card>
- <form className="space-y-4" onSubmit={handleSubmit}>
- <Alert variant="error">{form.error}</Alert>
+ <div className="space-y-4">
+ <Alert variant="error">{form.error || authError}</Alert>
  {authMessage ? <Alert variant="info">{authMessage}</Alert> : null}
+ <GoogleSignInButton onClick={handleGoogle} loading={googleLoading} disabled={form.loading} />
+ <AuthOrDivider />
+ </div>
+ <form className="mt-4 space-y-4" onSubmit={handleSubmit}>
  <Input
  label="Email"
  name="email"
@@ -82,9 +107,6 @@ function Login() {
  <Link to="/register" className="font-medium text-primary hover:underline">
  Create an account
  </Link>
- </p>
- <p className="mt-3 text-center text-xs text-text-secondary">
- Demo: aanya@vaahay.com / Customer@123
  </p>
  </Card>
  </PageWrapper>

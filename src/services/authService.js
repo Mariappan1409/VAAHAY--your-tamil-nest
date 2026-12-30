@@ -1,152 +1,231 @@
-import { get, post, put } from '../utils/api'
-import { setStorage, removeStorage, getStorage } from '../utils/storage'
+import {
+  GoogleAuthProvider,
+  confirmPasswordReset,
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signInWithRedirect,
+  updateProfile as updateFirebaseProfile,
+} from 'firebase/auth'
+import { post, get, put } from '../utils/api'
+import { removeStorage } from '../utils/storage'
+import {
+  ensureFirebasePersistence,
+  getFirebaseAuth,
+  signOutFirebase,
+} from '../lib/firebase'
+import { mapFirebaseError } from '../lib/firebaseErrors'
 
-const SESSION_KEY = 'vaahay_session'
-const TOKEN_KEY = 'vaahay_token'
+const POPUP_FALLBACK = new Set([
+  'auth/popup-blocked',
+  'auth/operation-not-supported-in-this-environment',
+  'auth/cancelled-popup-request',
+])
 
-function buildSession(loginData, profile) {
+function buildSession(profile) {
+  const role = profile?.role
+  if (!role) {
+    throw new Error('No role was returned for this account.')
+  }
+
+  const sellerStatus = profile.vendor_status || (role === 'vendor' ? 'PENDING' : null)
+
   return {
-    id: profile?.id || loginData?.user?.id,
-    authUserId: loginData?.user?.id,
-    email: loginData?.user?.email || profile?.email,
-    name: profile?.full_name || profile?.name || loginData?.user?.email,
-    full_name: profile?.full_name,
-    phone: profile?.phone,
-    role: profile?.role || 'customer',
-    token: loginData?.token,
-    refreshToken: loginData?.refreshToken,
-    sellerStatus: profile?.vendor_status || profile?.sellerStatus,
-    vendor_status: profile?.vendor_status,
-    vendorId: profile?.vendor_id,
+    id: profile.id,
+    email: profile.email,
+    name: profile.full_name || profile.email,
+    full_name: profile.full_name,
+    phone: profile.phone,
+    role,
+    sellerStatus,
+    vendor_status: sellerStatus,
+    vendorId: profile.vendor_id,
+    store_name: profile.store_name,
+    store_city: profile.store_city,
+    store_country: profile.store_country,
+  }
+}
+
+export async function syncCurrentUser({ name, phone } = {}) {
+  const body = {}
+  if (name) body.name = name
+  if (phone !== undefined && phone !== null) body.phone = phone
+  const { data } = await post('/auth/sync', body)
+  return buildSession(data)
+}
+
+async function finishSignIn(extra) {
+  try {
+    return await syncCurrentUser(extra)
+  } catch (error) {
+    if (error.status !== 403) await signOutFirebase()
+    throw error
   }
 }
 
 export async function login({ email, password }) {
-  const { data: loginData } = await post('/auth/login', { email, password })
-
-  if (!loginData?.token) {
-    throw new Error('Login failed — no token returned.')
-  }
-
-  // Persist token before /me so the Authorization header is available.
-  setStorage(TOKEN_KEY, loginData.token)
-
-  let profile
   try {
-    const me = await get('/auth/me')
-    profile = me.data || {}
-  } catch (err) {
-    removeStorage(TOKEN_KEY)
-    removeStorage(SESSION_KEY)
-    throw new Error(
-      err.message || 'Login succeeded but profile could not be loaded. Account may be incomplete.',
-    )
+    await ensureFirebasePersistence()
+    const auth = getFirebaseAuth()
+    await signInWithEmailAndPassword(auth, email.trim(), password)
+    return finishSignIn()
+  } catch (error) {
+    throw mapFirebaseError(error)
   }
+}
 
-  if (!profile?.role) {
-    removeStorage(TOKEN_KEY)
-    removeStorage(SESSION_KEY)
-    throw new Error('Login succeeded but no role was returned for this account.')
+export async function loginWithGoogle() {
+  try {
+    await ensureFirebasePersistence()
+    const auth = getFirebaseAuth()
+    const provider = new GoogleAuthProvider()
+    provider.setCustomParameters({ prompt: 'select_account' })
+
+    try {
+      await signInWithPopup(auth, provider)
+    } catch (error) {
+      if (error?.code === 'auth/popup-closed-by-user') throw error
+      if (POPUP_FALLBACK.has(error?.code)) {
+        await signInWithRedirect(auth, provider)
+        const redirecting = new Error('Redirecting to Google…')
+        redirecting.code = 'auth/redirect-started'
+        throw redirecting
+      }
+      throw error
+    }
+
+    return finishSignIn()
+  } catch (error) {
+    if (error?.code === 'auth/redirect-started') throw error
+    throw mapFirebaseError(error)
   }
-
-  const session = buildSession(loginData, profile)
-  setStorage(SESSION_KEY, session)
-  return session
 }
 
 export async function registerCustomer({ name, email, password, phone }) {
-  const { data } = await post('/auth/register', {
-    name,
-    email,
-    password,
-    phone,
-    role: 'customer',
-  })
-  return data
+  try {
+    await ensureFirebasePersistence()
+    const auth = getFirebaseAuth()
+    const credential = await createUserWithEmailAndPassword(auth, email.trim(), password)
+    if (name?.trim()) {
+      await updateFirebaseProfile(credential.user, { displayName: name.trim() })
+    }
+    await sendEmailVerification(credential.user)
+    return finishSignIn({ name: name?.trim(), phone: phone || null })
+  } catch (error) {
+    throw mapFirebaseError(error)
+  }
 }
 
 export async function registerSeller({ name, email, password, phone, business, kyc }) {
-  await post('/auth/register', {
-    name,
-    email,
-    password,
-    phone,
-    role: 'vendor',
-  })
+  try {
+    await ensureFirebasePersistence()
+    const auth = getFirebaseAuth()
+    let current = auth.currentUser
 
-  // Auto-login so vendor registration can continue authenticated
-  const session = await login({ email, password })
+    if (!current) {
+      if (!password) {
+        throw new Error('Your sign-in expired. Start seller registration again.')
+      }
+      const credential = await createUserWithEmailAndPassword(auth, email.trim(), password)
+      current = credential.user
+      if (name?.trim()) await updateFirebaseProfile(current, { displayName: name.trim() })
+      await sendEmailVerification(current)
+    } else if (
+      email &&
+      current.email &&
+      current.email.toLowerCase() !== String(email).toLowerCase()
+    ) {
+      throw new Error('The signed-in email does not match this registration.')
+    }
 
-  const storeName = business?.businessName || business?.store_name || name
-  const { data: vendor, message } = await post('/vendors/register', {
-    store_name: storeName,
-    business_name: storeName,
-    business_type: business?.businessType || business?.business_type,
-    description: business?.description || null,
-    gst_number: business?.gstNumber || business?.gst_number,
-    tax_number: business?.gstNumber || business?.gst_number || business?.tax_number,
-    address: business?.address,
-    city: business?.city,
-    state: business?.state,
-    country: business?.country || 'India',
-    pincode: business?.pincode,
-    kyc,
-  })
+    await syncCurrentUser({ name: name?.trim(), phone: phone || null })
 
-  // Refresh session with PENDING vendor status
-  const me = await get('/auth/me')
-  const profile = me.data || {}
-  const updated = buildSession(
-    {
-      user: { id: session.authUserId, email: session.email },
-      token: session.token,
-      refreshToken: session.refreshToken,
-    },
-    {
-      ...profile,
-      vendor_id: vendor?.id || profile.vendor_id,
-      vendor_status: vendor?.status || profile.vendor_status || 'PENDING',
-    },
-  )
-  updated.registrationMessage =
-    message || 'Registration successful. Your seller account is waiting for approval.'
-  setStorage(SESSION_KEY, updated)
-  return updated
+    const storeName = business?.businessName || business?.store_name || name
+    const { data: vendor, message } = await post('/vendors/register', {
+      store_name: storeName,
+      business_name: storeName,
+      business_type: business?.businessType || business?.business_type,
+      description: business?.description || null,
+      gst_number: business?.gstNumber || business?.gst_number,
+      tax_number: business?.gstNumber || business?.gst_number || business?.tax_number,
+      address: business?.address,
+      city: business?.city,
+      state: business?.state,
+      country: business?.country || 'India',
+      pincode: business?.pincode,
+      kyc,
+    })
+
+    const me = await get('/auth/me')
+    const session = buildSession({
+      ...(me.data || {}),
+      vendor_id: vendor?.id || me.data?.vendor_id,
+      vendor_status: vendor?.status || me.data?.vendor_status || 'PENDING',
+    })
+    session.registrationMessage =
+      message || 'Registration successful. Your seller account is waiting for approval.'
+    return session
+  } catch (error) {
+    throw mapFirebaseError(error)
+  }
 }
 
-export async function verifyEmail({ email, code }) {
-  return post('/auth/verify-email', { email, code })
+export async function resendVerification() {
+  try {
+    const auth = getFirebaseAuth()
+    const current = auth.currentUser
+    if (!current) throw new Error('Sign in to resend the verification email.')
+    const googleVerified = current.providerData?.some((entry) => entry.providerId === 'google.com')
+    if (current.emailVerified || googleVerified) {
+      return { message: 'This account is already verified.' }
+    }
+    await sendEmailVerification(current)
+    return { message: 'Verification email sent.' }
+  } catch (error) {
+    throw mapFirebaseError(error)
+  }
 }
 
 export async function requestPasswordReset({ email }) {
-  return post('/auth/forgot-password', { email })
+  try {
+    await ensureFirebasePersistence()
+    const auth = getFirebaseAuth()
+    await sendPasswordResetEmail(auth, email.trim(), {
+      url: `${window.location.origin}/login`,
+      handleCodeInApp: false,
+    })
+    return { message: 'Password reset email sent. Check your inbox.' }
+  } catch (error) {
+    throw mapFirebaseError(error)
+  }
 }
 
-export async function resetPassword({ email, token, password }) {
-  return post('/auth/reset-password', { email, token, password })
+export async function resetPassword({ oobCode, password }) {
+  try {
+    await ensureFirebasePersistence()
+    const auth = getFirebaseAuth()
+    if (!oobCode) {
+      throw new Error('Open the reset link in your email to choose a new password.')
+    }
+    await confirmPasswordReset(auth, oobCode, password)
+    return { message: 'Password updated. You can sign in now.' }
+  } catch (error) {
+    throw mapFirebaseError(error)
+  }
 }
 
-export async function updateProfile(_userId, updates) {
+export async function updateProfile(current, updates) {
   const { data } = await put('/auth/me', {
     name: updates.name || updates.full_name,
     phone: updates.phone,
   })
-  const session = {
-    ...getStorage(SESSION_KEY),
-    ...buildSession(
-      { user: { id: getStorage(SESSION_KEY)?.authUserId }, token: getStorage(TOKEN_KEY) },
-      data,
-    ),
-  }
-  setStorage(SESSION_KEY, session)
-  return session
+  return buildSession({ ...current, ...data })
 }
 
-export function getSession() {
-  return getStorage(SESSION_KEY)
-}
-
-export function logout() {
-  removeStorage(SESSION_KEY)
-  removeStorage(TOKEN_KEY)
+export async function logout() {
+  removeStorage('vaahay_session')
+  removeStorage('vaahay_token')
+  await signOutFirebase()
 }

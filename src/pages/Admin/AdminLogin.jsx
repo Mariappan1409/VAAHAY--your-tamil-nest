@@ -1,14 +1,25 @@
+import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { PageWrapper } from '../../components/layout'
 import { Alert } from '../../components/common'
+import { AuthOrDivider, GoogleSignInButton } from '../../components/auth/GoogleSignInButton'
 import { Button, Card, Input } from '../../components/ui'
 import { useAuth } from '../../context/AuthContext'
 import { useForm } from '../../hooks/useForm'
 
 function AdminLogin() {
-  const { login } = useAuth()
+  const { login, loginWithGoogle, logout } = useAuth()
   const navigate = useNavigate()
-  const form = useForm({ email: 'admin@vaahay.com', password: 'Admin@123' })
+  const form = useForm({ email: '', password: '' })
+  const [googleLoading, setGoogleLoading] = useState(false)
+
+  async function acceptAdmin(session) {
+    if (session.role !== 'super_admin') {
+      await logout()
+      throw new Error('This account is not a Super Admin. Sign-in does not grant admin access.')
+    }
+    navigate('/admin')
+  }
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -19,14 +30,25 @@ function AdminLogin() {
         email: form.values.email,
         password: form.values.password,
       })
-      if (session.role !== 'super_admin') {
-        throw new Error('This login is for Super Admin accounts only.')
-      }
-      navigate('/admin')
+      await acceptAdmin(session)
     } catch (error) {
       form.setError(error.message)
     } finally {
       form.setLoading(false)
+    }
+  }
+
+  async function handleGoogle() {
+    form.setError('')
+    setGoogleLoading(true)
+    try {
+      const session = await loginWithGoogle()
+      await acceptAdmin(session)
+    } catch (error) {
+      if (error?.code === 'auth/redirect-started') return
+      form.setError(error.message)
+    } finally {
+      setGoogleLoading(false)
     }
   }
 
@@ -37,8 +59,12 @@ function AdminLogin() {
       narrow
     >
       <Card>
-        <form className="space-y-4" onSubmit={handleSubmit}>
+        <div className="space-y-4">
           <Alert variant="error">{form.error}</Alert>
+          <GoogleSignInButton onClick={handleGoogle} loading={googleLoading} disabled={form.loading} />
+          <AuthOrDivider />
+        </div>
+        <form className="mt-4 space-y-4" onSubmit={handleSubmit}>
           <Input label="Admin email" name="email" type="email" value={form.values.email} onChange={form.handleChange} required />
           <Input label="Password" name="password" type="password" value={form.values.password} onChange={form.handleChange} required />
           <div className="flex justify-end">
@@ -50,9 +76,6 @@ function AdminLogin() {
             Access dashboard
           </Button>
         </form>
-        <p className="mt-3 text-center text-xs text-text-secondary">
-          Demo: admin@vaahay.com / Admin@123
-        </p>
       </Card>
     </PageWrapper>
   )

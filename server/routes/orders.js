@@ -1,32 +1,30 @@
 /**
  * VAAHAY Order Routes
  *
- * GET /api/orders - Get orders based on role (customer=own, vendor=own items, admin=all)
- * GET /api/orders/:id - Get order details with items
- * POST /api/orders - Create order from cart
- * POST /api/orders/:id/cancel - Cancel order
- * PUT /api/orders/:id/status - Vendor or admin updates order status
- * POST /api/orders/:id/items/:itemId/status - Updates parent order status (order_items has no status col)
+ * GET /api/orders - Get orders based on role (customer=own, vendor=own items, super_admin=all)
+ * GET /api/orders/:id - Get order details with ownership-scoped items & commissions
+ * POST /api/orders - Create order from cart (server-side price/stock/coupon calculation)
+ * POST /api/orders/:id/cancel - Cancel own order (safe inventory restoration only if decremented)
+ * PUT /api/orders/:id/status - Vendor or super_admin updates owned items' status
+ * PUT/POST /api/orders/:id/items/:itemId/status - Per-item ownership-enforced status update
  */
 
+import crypto from 'crypto'
 import express from 'express'
 import { supabase } from '../config/supabase.js'
 import { requireAuth } from '../middleware/auth.js'
 import { notifyUser, notifyAdmins } from '../utils/notifications.js'
 import { enrichOrderItemsForUser, isPlatformVendorId, fetchOrderItems } from '../utils/ownership.js'
 import { updateOrderItemStatus, updateOwnedItemsStatus } from '../utils/orderItemStatus.js'
+import { isValidUuid, parsePagination } from '../utils/sanitize.js'
 
 const router = express.Router()
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
 function generateOrderNumber() {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
-  let result = 'VAAH-'
-  for (let i = 0; i < 6; i++) {
-    result += chars.charAt(Math.floor(Math.random() * chars.length))
-  }
-  return result
+  const token = crypto.randomBytes(4).toString('hex').toUpperCase().slice(0, 8)
+  return `VAAH-${token}`
 }
 
 async function getOrCreateCart(profileId) {
@@ -47,47 +45,59 @@ async function getOrCreateCart(profileId) {
   return newCart
 }
 
-async function getPrimaryImage(productId) {
+async function getPrimaryImagesMap(productIds) {
+  if (!productIds.length) return {}
   const { data } = await supabase
     .from('product_images')
-    .select('image_url, is_primary, sort_order')
-    .eq('product_id', productId)
+    .select('product_id, image_url, is_primary, sort_order')
+    .in('product_id', productIds)
     .order('sort_order', { ascending: true })
 
-  if (!data || data.length === 0) return null
-  const primary = data.find((i) => i.is_primary) || data[0]
-  return primary.image_url
+  const byProduct = {}
+  for (const row of data || []) {
+    if (!byProduct[row.product_id]) byProduct[row.product_id] = []
+    byProduct[row.product_id].push(row)
+  }
+
+  const out = {}
+  for (const [pid, list] of Object.entries(byProduct)) {
+    const primary = list.find((i) => i.is_primary) || list[0]
+    out[pid] = primary?.image_url || null
+  }
+  return out
 }
 
-async function decrementStock(productId, qty) {
-  const { error: rpcErr } = await supabase.rpc('decrement_product_stock', {
-    p_product_id: productId,
-    p_qty: qty,
-  })
+function normalizeShippingAddress(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const full_name = String(raw.full_name || raw.name || '').trim()
+  const phone = String(raw.phone || '').trim()
+  const address_line1 = String(raw.address_line1 || raw.line1 || raw.address || '').trim()
+  const address_line2 = raw.address_line2 || raw.line2 ? String(raw.address_line2 || raw.line2).trim() : null
+  const city = String(raw.city || '').trim()
+  const state = String(raw.state || '').trim()
+  const postal_code = String(raw.postal_code || raw.pincode || raw.postalCode || raw.zip || '').trim()
+  const country = String(raw.country || 'India').trim()
 
-  if (!rpcErr) return true
+  if (!full_name || !address_line1 || !city || !state || !postal_code) {
+    return null
+  }
 
-  console.error('[orders] RPC decrement failed, falling back:', rpcErr.message)
-  const { data: product } = await supabase
-    .from('products')
-    .select('stock')
-    .eq('id', productId)
-    .single()
-
-  if (!product || product.stock < qty) return false
-
-  const { error: updErr } = await supabase
-    .from('products')
-    .update({ stock: product.stock - qty })
-    .eq('id', productId)
-    .gte('stock', qty)
-
-  return !updErr
+  return {
+    full_name,
+    phone,
+    address_line1,
+    line1: address_line1,
+    address_line2,
+    city,
+    state,
+    postal_code,
+    pincode: postal_code,
+    country,
+  }
 }
 
 /**
- * Recalculate totals server-side from product data.
- * Builds order_items rows with product_name, commission fields (no status/variant_id).
+ * Recalculate totals server-side from live product data.
  */
 async function calculateOrderTotals(profileId) {
   const cart = await getOrCreateCart(profileId)
@@ -104,17 +114,17 @@ async function calculateOrderTotals(profileId) {
     throw new Error('Cart is empty')
   }
 
-  // Preload vendor commission rates
   const vendorIds = [...new Set(cartItems.map((i) => i.products?.vendor_id || i.vendor_id).filter(Boolean))]
-  const commissionByVendor = {}
-  for (const vid of vendorIds) {
-    const { data: vendor } = await supabase
-      .from('vendors')
-      .select('commission_rate')
-      .eq('id', vid)
-      .single()
-    commissionByVendor[vid] = parseFloat(vendor?.commission_rate ?? 10)
-  }
+  const productIds = [...new Set(cartItems.map((i) => i.product_id).filter(Boolean))]
+
+  const [{ data: vendorRows }, imagesByProduct] = await Promise.all([
+    vendorIds.length
+      ? supabase.from('vendors').select('id, commission_rate, status').in('id', vendorIds)
+      : Promise.resolve({ data: [] }),
+    getPrimaryImagesMap(productIds),
+  ])
+
+  const vendorMap = Object.fromEntries((vendorRows || []).map((v) => [v.id, v]))
 
   for (const item of cartItems) {
     const product = item.products
@@ -123,6 +133,9 @@ async function calculateOrderTotals(profileId) {
     }
     if (product.status !== 'APPROVED') {
       throw new Error(`Product "${product.name}" is not available`)
+    }
+    if (vendorMap[product.vendor_id]?.status && vendorMap[product.vendor_id].status !== 'APPROVED') {
+      throw new Error(`Seller for "${product.name}" is currently unavailable`)
     }
     if (product.stock < item.quantity) {
       throw new Error(`Insufficient stock for "${product.name}". Available: ${product.stock}`)
@@ -139,10 +152,10 @@ async function calculateOrderTotals(profileId) {
     subtotal += lineTotal
 
     const vendorId = product.vendor_id
-    const commissionRate = commissionByVendor[vendorId] ?? 10
-    const commissionAmount = Math.round((lineTotal * commissionRate / 100) * 100) / 100
+    const commissionRate = parseFloat(vendorMap[vendorId]?.commission_rate ?? 10)
+    const commissionAmount = Math.round(((lineTotal * commissionRate) / 100) * 100) / 100
     const vendorEarning = Math.round((lineTotal - commissionAmount) * 100) / 100
-    const productImage = await getPrimaryImage(product.id)
+    const productImage = imagesByProduct[product.id] || null
 
     orderItems.push({
       product_id: item.product_id,
@@ -177,32 +190,30 @@ async function calculateOrderTotals(profileId) {
 
 router.get('/', requireAuth, async (req, res) => {
   try {
-    const page = Math.max(parseInt(req.query.page) || 1, 1)
-    const limit = Math.min(Math.max(parseInt(req.query.limit) || 20, 1), 50)
-    const from = (page - 1) * limit
-    const to = from + limit - 1
+    const { page, limit, from, to } = parsePagination(req.query, { defaultLimit: 20, maxLimit: 50 })
     const statusFilter = req.query.status
 
-    let query = supabase
-      .from('orders')
-      .select('*', { count: 'exact' })
+    let query = supabase.from('orders').select('*', { count: 'exact' })
+    let vendorIdFilter = null
 
     if (req.user.role === 'customer') {
       query = query.eq('customer_id', req.user.profileId)
     } else if (req.user.role === 'vendor') {
       const { data: vendorRow } = await supabase
         .from('vendors')
-        .select('id')
+        .select('id, status')
         .eq('profile_id', req.user.profileId)
-        .single()
+        .maybeSingle()
 
-      if (!vendorRow) {
+      if (!vendorRow || vendorRow.status !== 'APPROVED') {
         return res.status(200).json({
           success: true,
           data: [],
           pagination: { page, limit, total: 0, totalPages: 0 },
         })
       }
+
+      vendorIdFilter = vendorRow.id
 
       const { data: vendorOrderIds } = await supabase
         .from('order_items')
@@ -238,16 +249,6 @@ router.get('/', requireAuth, async (req, res) => {
     let itemsByOrder = {}
 
     if (orderIds.length > 0) {
-      let vendorIdFilter = null
-      if (req.user.role === 'vendor') {
-        const { data: vendorRow } = await supabase
-          .from('vendors')
-          .select('id')
-          .eq('profile_id', req.user.profileId)
-          .maybeSingle()
-        vendorIdFilter = vendorRow?.id || null
-      }
-
       const items = await fetchOrderItems(orderIds, { vendorId: vendorIdFilter })
       const enrichedItems = await enrichOrderItemsForUser(req.user, items)
       itemsByOrder = enrichedItems.reduce((acc, item) => {
@@ -265,11 +266,12 @@ router.get('/', requireAuth, async (req, res) => {
 
     const enriched = orders.map((order) => {
       const lineItems = itemsByOrder[order.id] || []
-      const vendorSubtotal = lineItems.reduce((sum, i) => sum + Number(i.subtotal || 0), 0)
+      const vendorSubtotal = Math.round(
+        lineItems.reduce((sum, i) => sum + Number(i.subtotal || 0), 0) * 100,
+      ) / 100
       return {
         ...order,
         items: lineItems,
-        // For vendors, surface their portion as display total while keeping order.total intact
         vendor_subtotal: vendorSubtotal,
         display_total: req.user.role === 'vendor' ? vendorSubtotal : order.total,
       }
@@ -294,51 +296,43 @@ router.get('/', requireAuth, async (req, res) => {
 router.get('/:id', requireAuth, async (req, res) => {
   try {
     const { id } = req.params
+    if (!isValidUuid(id)) {
+      return res.status(404).json({ success: false, message: 'Order not found' })
+    }
 
-    let orderQuery = supabase
-      .from('orders')
-      .select('*')
-      .eq('id', id)
+    let orderQuery = supabase.from('orders').select('*').eq('id', id)
+    let vendorIdFilter = null
 
     if (req.user.role === 'customer') {
       orderQuery = orderQuery.eq('customer_id', req.user.profileId)
     } else if (req.user.role === 'vendor') {
       const { data: vendorRow } = await supabase
         .from('vendors')
-        .select('id')
+        .select('id, status')
         .eq('profile_id', req.user.profileId)
-        .single()
+        .maybeSingle()
 
-      if (vendorRow) {
-        const { data: hasAccess } = await supabase
-          .from('order_items')
-          .select('order_id')
-          .eq('vendor_id', vendorRow.id)
-          .eq('order_id', id)
-          .maybeSingle()
-
-        if (!hasAccess) {
-          return res.status(403).json({ success: false, message: 'Access denied - not your order' })
-        }
-      } else {
+      if (!vendorRow || vendorRow.status !== 'APPROVED') {
         return res.status(403).json({ success: false, message: 'Access denied' })
       }
+
+      const { data: hasAccess } = await supabase
+        .from('order_items')
+        .select('order_id')
+        .eq('vendor_id', vendorRow.id)
+        .eq('order_id', id)
+        .maybeSingle()
+
+      if (!hasAccess) {
+        return res.status(403).json({ success: false, message: 'Access denied - not your order' })
+      }
+      vendorIdFilter = vendorRow.id
     }
 
     const { data: order, error } = await orderQuery.single()
 
     if (error || !order) {
       return res.status(404).json({ success: false, message: 'Order not found' })
-    }
-
-    let vendorIdFilter = null
-    if (req.user.role === 'vendor') {
-      const { data: vendorRow } = await supabase
-        .from('vendors')
-        .select('id')
-        .eq('profile_id', req.user.profileId)
-        .maybeSingle()
-      vendorIdFilter = vendorRow?.id || null
     }
 
     const items = await fetchOrderItems([id], { vendorId: vendorIdFilter })
@@ -351,23 +345,39 @@ router.get('/:id', requireAuth, async (req, res) => {
       price: Number(item.unit_price),
     }))
 
-    const { data: payments } = await supabase
-      .from('payments')
-      .select('*')
-      .eq('order_id', id)
+    // Scope payments & commissions strictly by role so vendors never see other vendors' financials
+    let payments = []
+    if (req.user.role === 'customer' || req.user.role === 'super_admin') {
+      const { data: paymentRows } = await supabase.from('payments').select('*').eq('order_id', id)
+      payments = paymentRows || []
+    }
 
-    const { data: commissions } = await supabase
-      .from('commissions')
-      .select('*')
-      .eq('order_id', id)
+    let commissions = []
+    if (req.user.role === 'super_admin') {
+      const { data: commRows } = await supabase.from('commissions').select('*').eq('order_id', id)
+      commissions = commRows || []
+    } else if (req.user.role === 'vendor' && vendorIdFilter) {
+      const { data: commRows } = await supabase
+        .from('commissions')
+        .select('*')
+        .eq('order_id', id)
+        .eq('vendor_id', vendorIdFilter)
+      commissions = commRows || []
+    }
+
+    const vendorSubtotal = Math.round(
+      mappedItems.reduce((sum, i) => sum + Number(i.subtotal || 0), 0) * 100,
+    ) / 100
 
     return res.status(200).json({
       success: true,
       data: {
         ...order,
         items: mappedItems,
-        payments: payments || [],
-        commissions: commissions || [],
+        vendor_subtotal: req.user.role === 'vendor' ? vendorSubtotal : undefined,
+        display_total: req.user.role === 'vendor' ? vendorSubtotal : order.total,
+        payments,
+        commissions,
       },
     })
   } catch (err) {
@@ -382,26 +392,25 @@ router.post('/', requireAuth, async (req, res) => {
       return res.status(403).json({ success: false, message: 'Only customers can place orders' })
     }
 
-    const { shipping_address, coupon_code } = req.body
+    const { shipping_address, address_id, coupon_code } = req.body || {}
 
-    // Idempotency: resume a very recent unpaid order instead of creating duplicates on double-click
-    const since = new Date(Date.now() - 2 * 60 * 1000).toISOString()
-    const { data: recentUnpaid } = await supabase
-      .from('orders')
-      .select('*')
-      .eq('customer_id', req.user.profileId)
-      .eq('payment_status', 'PENDING')
-      .eq('status', 'PLACED')
-      .gte('created_at', since)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle()
+    let resolvedAddress = normalizeShippingAddress(shipping_address)
+    if (!resolvedAddress && address_id && isValidUuid(address_id)) {
+      const { data: savedAddr } = await supabase
+        .from('addresses')
+        .select('*')
+        .eq('id', address_id)
+        .eq('user_id', req.user.profileId)
+        .maybeSingle()
+      if (savedAddr) {
+        resolvedAddress = normalizeShippingAddress(savedAddr)
+      }
+    }
 
-    if (recentUnpaid) {
-      return res.status(200).json({
-        success: true,
-        data: recentUnpaid,
-        message: 'Resuming unpaid order',
+    if (!resolvedAddress) {
+      return res.status(400).json({
+        success: false,
+        message: 'A complete shipping address (full_name, address_line1, city, state, postal_code) is required',
       })
     }
 
@@ -414,43 +423,118 @@ router.post('/', requireAuth, async (req, res) => {
 
     let discount = 0
     let appliedCoupon = null
-    if (coupon_code) {
+    if (coupon_code && String(coupon_code).trim()) {
+      const normalizedCode = String(coupon_code).toUpperCase().trim()
       const { data: coupon } = await supabase
         .from('coupons')
         .select('*')
-        .eq('code', coupon_code.toUpperCase())
-        .eq('is_active', true)
-        .single()
+        .eq('code', normalizedCode)
+        .eq('status', 'ACTIVE')
+        .maybeSingle()
 
-      if (coupon) {
-        const now = new Date().toISOString()
-        if (coupon.start_date && coupon.start_date > now) {
-          return res.status(422).json({ success: false, message: 'Coupon has not started yet' })
-        }
-        if (coupon.end_date && coupon.end_date < now) {
-          return res.status(422).json({ success: false, message: 'Coupon has expired' })
-        }
-        if (coupon.minimum_order && totals.subtotal < parseFloat(coupon.minimum_order)) {
-          return res.status(422).json({ success: false, message: `Minimum order of ${coupon.minimum_order} required` })
-        }
-        if (coupon.usage_limit && coupon.used_count >= coupon.usage_limit) {
-          return res.status(422).json({ success: false, message: 'Coupon usage limit reached' })
-        }
+      if (!coupon) {
+        return res.status(422).json({ success: false, message: 'Invalid or inactive coupon code' })
+      }
 
-        if (coupon.discount_type === 'PERCENTAGE') {
-          discount = Math.round((totals.subtotal * parseFloat(coupon.discount_value) / 100) * 100) / 100
-          if (coupon.maximum_discount) {
-            discount = Math.min(discount, parseFloat(coupon.maximum_discount))
-          }
-        } else {
-          discount = parseFloat(coupon.discount_value)
+      const now = new Date().toISOString()
+      if (coupon.start_date && coupon.start_date > now) {
+        return res.status(422).json({ success: false, message: 'Coupon has not started yet' })
+      }
+      if (coupon.end_date && coupon.end_date < now) {
+        return res.status(422).json({ success: false, message: 'Coupon has expired' })
+      }
+
+      // Determine eligible subtotal (vendor- or product-restricted if configured)
+      let eligibleItems = totals.orderItems
+      if (coupon.vendor_id) {
+        eligibleItems = eligibleItems.filter((item) => item.vendor_id === coupon.vendor_id)
+      }
+      if (Array.isArray(coupon.applicable_products) && coupon.applicable_products.length > 0) {
+        const allowedSet = new Set(coupon.applicable_products)
+        eligibleItems = eligibleItems.filter((item) => allowedSet.has(item.product_id))
+      }
+      if (eligibleItems.length === 0) {
+        return res.status(422).json({
+          success: false,
+          message: 'This coupon does not apply to any items in your cart',
+        })
+      }
+
+      const eligibleSubtotal = Math.round(
+        eligibleItems.reduce((sum, i) => sum + i.subtotal, 0) * 100,
+      ) / 100
+
+      if (coupon.minimum_order && eligibleSubtotal < parseFloat(coupon.minimum_order)) {
+        return res.status(422).json({
+          success: false,
+          message: `Minimum order of ${coupon.minimum_order} required`,
+        })
+      }
+      if (coupon.usage_limit && coupon.used_count >= coupon.usage_limit) {
+        return res.status(422).json({ success: false, message: 'Coupon usage limit reached' })
+      }
+      if (coupon.per_customer_limit) {
+        const { data: priorUsage } = await supabase
+          .from('coupon_usage')
+          .select('id')
+          .eq('coupon_id', coupon.id)
+          .eq('user_id', req.user.profileId)
+        if ((priorUsage?.length || 0) >= coupon.per_customer_limit) {
+          return res.status(422).json({
+            success: false,
+            message: 'You have already reached the usage limit for this coupon',
+          })
         }
-        discount = Math.min(discount, totals.subtotal)
-        appliedCoupon = coupon
+      }
+
+      if (String(coupon.discount_type).toUpperCase() === 'PERCENTAGE') {
+        discount = Math.round(((eligibleSubtotal * parseFloat(coupon.discount_value)) / 100) * 100) / 100
+        if (coupon.maximum_discount) {
+          discount = Math.min(discount, parseFloat(coupon.maximum_discount))
+        }
+      } else {
+        discount = parseFloat(coupon.discount_value)
+      }
+      discount = Math.min(discount, eligibleSubtotal)
+      appliedCoupon = coupon
+    }
+
+    const finalTotal = Math.max(0, Math.round((totals.total - discount) * 100) / 100)
+
+    // Idempotency: only reuse a very recent unpaid order if the cart composition and total match
+    const since = new Date(Date.now() - 2 * 60 * 1000).toISOString()
+    const { data: recentUnpaid } = await supabase
+      .from('orders')
+      .select('*')
+      .eq('customer_id', req.user.profileId)
+      .eq('payment_status', 'PENDING')
+      .eq('status', 'PLACED')
+      .gte('created_at', since)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+
+    if (recentUnpaid && Math.abs(Number(recentUnpaid.total) - finalTotal) < 0.01) {
+      const { data: recentItems } = await supabase
+        .from('order_items')
+        .select('product_id, quantity')
+        .eq('order_id', recentUnpaid.id)
+
+      const sig = (list) =>
+        [...(list || [])]
+          .map((i) => `${i.product_id}:${i.quantity}`)
+          .sort()
+          .join('|')
+
+      if (sig(recentItems) === sig(totals.orderItems)) {
+        return res.status(200).json({
+          success: true,
+          data: recentUnpaid,
+          message: 'Resuming unpaid order',
+        })
       }
     }
 
-    const finalTotal = Math.round((totals.total - discount) * 100) / 100
     const orderNumber = generateOrderNumber()
 
     const { data: order, error: oErr } = await supabase
@@ -466,8 +550,8 @@ router.post('/', requireAuth, async (req, res) => {
         status: 'PLACED',
         payment_status: 'PENDING',
         payment_method: 'other',
-        shipping_address: shipping_address || {},
-        billing_address: shipping_address || {},
+        shipping_address: resolvedAddress,
+        billing_address: resolvedAddress,
       })
       .select()
       .single()
@@ -475,6 +559,29 @@ router.post('/', requireAuth, async (req, res) => {
     if (oErr || !order) {
       console.error('[orders/create] Order insert error:', oErr)
       return res.status(500).json({ success: false, message: 'Failed to create order' })
+    }
+
+    let { data: orderItems, error: oiErr } = await supabase
+      .from('order_items')
+      .insert(totals.orderItems.map((item) => ({ ...item, order_id: order.id })))
+      .select()
+
+    // Fallback if migration 004 not applied yet
+    if (oiErr?.message?.includes('status')) {
+      const withoutStatus = totals.orderItems.map((item) => {
+        const rest = { ...item, order_id: order.id }
+        delete rest.status
+        return rest
+      })
+      const retry = await supabase.from('order_items').insert(withoutStatus).select()
+      orderItems = retry.data
+      oiErr = retry.error
+    }
+
+    if (oiErr || !orderItems) {
+      console.error('[orders/create] Order items error:', oiErr)
+      await supabase.from('orders').delete().eq('id', order.id)
+      return res.status(500).json({ success: false, message: 'Failed to create order items' })
     }
 
     if (appliedCoupon) {
@@ -490,36 +597,6 @@ router.post('/', requireAuth, async (req, res) => {
         .eq('id', appliedCoupon.id)
     }
 
-    let { data: orderItems, error: oiErr } = await supabase
-      .from('order_items')
-      .insert(totals.orderItems.map((item) => ({ ...item, order_id: order.id })))
-      .select()
-
-    // Fallback if migration 004 not applied yet (no status column)
-    if (oiErr?.message?.includes('status')) {
-      const withoutStatus = totals.orderItems.map(({ status: _s, ...rest }) => ({
-        ...rest,
-        order_id: order.id,
-      }))
-      const retry = await supabase.from('order_items').insert(withoutStatus).select()
-      orderItems = retry.data
-      oiErr = retry.error
-      if (!oiErr) {
-        console.warn('[orders/create] order_items.status missing — apply 004_order_item_status.sql')
-      }
-    }
-
-    if (oiErr || !orderItems) {
-      console.error('[orders/create] Order items error:', oiErr)
-      await supabase.from('orders').delete().eq('id', order.id)
-      return res.status(500).json({ success: false, message: 'Failed to create order items' })
-    }
-
-    // Create order in PENDING payment state.
-    // Stock is decremented only after successful demo payment (see /payments/:id/confirm).
-    // Do not insert a payment row here — initiate creates/reuses the demo payment.
-
-    // Commissions PER order_item (order_item_id required) + SALE ledger for vendor_earning
     for (const item of orderItems) {
       const { data: commission, error: cErr } = await supabase
         .from('commissions')
@@ -540,7 +617,6 @@ router.post('/', requireAuth, async (req, res) => {
         continue
       }
 
-      // vendor_ledger types: SALE | COMMISSION | REFUND | PAYOUT | ADJUSTMENT
       await supabase.from('vendor_ledger').insert({
         vendor_id: item.vendor_id,
         type: 'SALE',
@@ -562,10 +638,6 @@ router.post('/', requireAuth, async (req, res) => {
       }
     }
 
-    // Do NOT clear cart here — cart is cleared only after successful demo payment
-    // (see /payments/:id/confirm). Clearing early would lose items on payment failure.
-
-    // Notifications: customer + owners of each product (platform → admins, vendors → their profile)
     const notifiedVendors = new Set()
     let hasPlatformItems = false
     let hasExternalVendorItems = false
@@ -636,10 +708,13 @@ router.post('/', requireAuth, async (req, res) => {
 router.post('/:id/cancel', requireAuth, async (req, res) => {
   try {
     const { id } = req.params
+    if (!isValidUuid(id)) {
+      return res.status(404).json({ success: false, message: 'Order not found' })
+    }
 
     const { data: order, error } = await supabase
       .from('orders')
-      .select('status, order_number, customer_id')
+      .select('status, payment_status, order_number, customer_id')
       .eq('id', id)
       .eq('customer_id', req.user.profileId)
       .single()
@@ -665,19 +740,53 @@ router.post('/:id/cancel', requireAuth, async (req, res) => {
       return res.status(500).json({ success: false, message: 'Failed to cancel order' })
     }
 
-    const { data: items } = await supabase
+    // Sync item statuses to CANCELLED as well
+    await supabase
       .from('order_items')
-      .select('product_id, quantity, vendor_id, vendors(profile_id)')
+      .update({ status: 'CANCELLED' })
       .eq('order_id', id)
 
-    if (items) {
+    const { data: items } = await supabase
+      .from('order_items')
+      .select('id, product_id, quantity, vendor_id, vendors(profile_id)')
+      .eq('order_id', id)
+
+    // Remove provisional commissions & ledger entries for the cancelled order
+    const { data: cancelledComms } = await supabase
+      .from('commissions')
+      .select('id')
+      .eq('order_id', id)
+    const cancelLedgerRefs = [
+      ...(items || []).map((i) => i.id),
+      ...(cancelledComms || []).map((c) => c.id),
+    ]
+    if (cancelLedgerRefs.length > 0) {
+      await supabase
+        .from('vendor_ledger')
+        .delete()
+        .in('reference_id', cancelLedgerRefs)
+        .in('type', ['SALE', 'COMMISSION'])
+    }
+    await supabase.from('commissions').delete().eq('order_id', id)
+
+    // ONLY restore stock if stock was actually decremented (SALE inventory_transaction exists)
+    const { data: saleTxRows } = await supabase
+      .from('inventory_transactions')
+      .select('product_id')
+      .eq('reference_id', id)
+      .eq('type', 'SALE')
+
+    const decrementedProducts = new Set((saleTxRows || []).map((r) => r.product_id))
+
+    if (items && decrementedProducts.size > 0) {
       for (const item of items) {
+        if (!decrementedProducts.has(item.product_id)) continue
+
         const { error: rpcErr } = await supabase.rpc('increment_product_stock', {
           p_product_id: item.product_id,
           p_qty: item.quantity,
         })
         if (rpcErr) {
-          // Fallback: read + update
           const { data: product } = await supabase
             .from('products')
             .select('stock')
@@ -690,6 +799,22 @@ router.post('/:id/cancel', requireAuth, async (req, res) => {
               .eq('id', item.product_id)
           }
         }
+
+        // Restore OUT_OF_STOCK back to APPROVED if stock returned
+        await supabase
+          .from('products')
+          .update({ status: 'APPROVED' })
+          .eq('id', item.product_id)
+          .eq('status', 'OUT_OF_STOCK')
+
+        await supabase.from('inventory_transactions').insert({
+          product_id: item.product_id,
+          vendor_id: item.vendor_id,
+          type: 'RETURN',
+          quantity: item.quantity,
+          reference_id: id,
+          notes: `Stock restored after customer cancelled order ${order.order_number}`,
+        })
       }
     }
 
@@ -725,13 +850,12 @@ router.post('/:id/cancel', requireAuth, async (req, res) => {
 router.put('/:id/status', requireAuth, async (req, res) => {
   try {
     const { id } = req.params
-    const { status, item_id: itemId } = req.body
+    const { status, item_id: itemId } = req.body || {}
 
     if (!['super_admin', 'vendor'].includes(req.user.role)) {
       return res.status(403).json({ success: false, message: 'Forbidden - insufficient permissions' })
     }
 
-    // Prefer explicit item-level updates when item_id is provided
     if (itemId) {
       const result = await updateOrderItemStatus({
         user: req.user,
@@ -745,7 +869,6 @@ router.put('/:id/status', requireAuth, async (req, res) => {
       return res.status(200).json({ success: true, data: result.data.order, item: result.data.item })
     }
 
-    // Order-level call: only update items the actor is allowed to process
     const result = await updateOwnedItemsStatus({
       user: req.user,
       orderId: id,
@@ -773,7 +896,7 @@ router.put('/:id/status', requireAuth, async (req, res) => {
 async function handleItemStatus(req, res) {
   try {
     const { id, itemId } = req.params
-    const { status } = req.body
+    const { status } = req.body || {}
 
     if (!['super_admin', 'vendor'].includes(req.user.role)) {
       return res.status(403).json({ success: false, message: 'Forbidden' })

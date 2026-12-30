@@ -1,17 +1,52 @@
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
 import { Button, Card } from '../../components/ui'
-import { StatusBadge } from '../../components/common'
-import { formatINR, products } from '../../data/admin'
+import { LoadingSpinner, StatusBadge } from '../../components/common'
+import { formatINR, getAdminProductById, updateProductStatus } from '../../services/adminService'
 
 function ProductReview() {
   const { productId } = useParams()
-  const navigate = useNavigate()
-  const product = products.find((p) => p.id === productId)
+  const [product, setProduct] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    getAdminProductById(productId)
+      .then((data) => {
+        if (active) setProduct(data)
+      })
+      .catch((err) => {
+        if (active) setError(err.message || 'Product not found')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [productId])
+
+  async function decide(status) {
+    setBusy(true)
+    setError('')
+    try {
+      const updated = await updateProductStatus(productId, status)
+      setProduct((prev) => ({ ...prev, ...updated, status }))
+    } catch (err) {
+      setError(err.message || 'Could not update product status')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (loading) return <LoadingSpinner label="Loading product" />
 
   if (!product) {
     return (
       <Card className="p-6" hover={false}>
-        Product not found.
+        {error || 'Product not found.'}
         <Button to="/admin/products" className="mt-4" variant="outline">
           Back
         </Button>
@@ -19,24 +54,35 @@ function ProductReview() {
     )
   }
 
+  const images = [...(product.product_images || [])].sort(
+    (a, b) => (a.sort_order || 0) - (b.sort_order || 0),
+  )
+  const primary = images.find((img) => img.is_primary)?.image_url || images[0]?.image_url
+
   return (
     <div className="space-y-4">
       <Link to="/admin/products" className="text-sm text-primary hover:underline">
         ← Products
       </Link>
 
+      {error ? <p className="text-sm text-error">{error}</p> : null}
+
       <div className="grid gap-4 lg:grid-cols-[0.9fr_1.1fr]">
         <Card className="p-0" padding={false} hover={false}>
-          <div className="placeholder-media h-64 rounded-none rounded-t-xl md:h-80">
-            Product image placeholder
-          </div>
-          <div className="grid grid-cols-3 gap-2 p-3">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="placeholder-media h-20 rounded-lg text-xs">
-                Img {i}
-              </div>
-            ))}
-          </div>
+          {primary ? (
+            <img
+              src={primary}
+              alt={product.name}
+              width={640}
+              height={480}
+              decoding="async"
+              className="h-64 w-full object-cover md:h-80"
+            />
+          ) : (
+            <div className="placeholder-media flex h-64 items-center justify-center rounded-none rounded-t-xl md:h-80">
+              No image uploaded
+            </div>
+          )}
         </Card>
 
         <Card className="space-y-3 p-5" hover={false}>
@@ -44,30 +90,26 @@ function ProductReview() {
             <h2 className="font-heading text-3xl">{product.name}</h2>
             <StatusBadge status={product.status} />
           </div>
-          <Row label="Vendor" value={product.vendor} />
-          <Row label="Category" value={product.category} />
+          <Row label="Vendor" value={product.vendors?.store_name || 'VAAHAY'} />
+          <Row label="Category" value={product.categories?.name || '—'} />
           <Row label="Price" value={formatINR(product.price)} />
-          <Row label="Stock" value={product.stock} />
-          <Row label="Created" value={product.created} />
+          <Row label="Stock" value={product.stock ?? 0} />
+          <Row
+            label="Created"
+            value={product.created_at ? new Date(product.created_at).toLocaleDateString('en-IN') : '—'}
+          />
           <p className="pt-2 text-sm leading-relaxed text-text-secondary">
-            Premium marketplace listing pending Super Admin review. Description,
-            attributes, and compliance checks are UI placeholders for this phase.
+            {product.description || product.short_description || 'No description provided.'}
           </p>
           <div className="flex flex-wrap gap-2 pt-3">
-            <Button className="min-h-11" onClick={() => navigate('/admin/products')}>
+            <Button className="min-h-11" disabled={busy} onClick={() => decide('APPROVED')}>
               Approve
-            </Button>
-            <Button
-              variant="outline"
-              className="min-h-11"
-              onClick={() => navigate('/admin/products')}
-            >
-              Request changes
             </Button>
             <Button
               variant="ghost"
               className="min-h-11"
-              onClick={() => navigate('/admin/products')}
+              disabled={busy}
+              onClick={() => decide('REJECTED')}
             >
               Reject
             </Button>
@@ -80,7 +122,7 @@ function ProductReview() {
 
 function Row({ label, value }) {
   return (
-    <div className="flex justify-between gap-3 border-b border-secondary/30 pb-2 text-sm">
+    <div className="flex justify-between gap-3 text-sm">
       <span className="text-text-secondary">{label}</span>
       <span className="font-medium">{value}</span>
     </div>

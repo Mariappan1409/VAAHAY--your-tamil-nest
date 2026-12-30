@@ -3,16 +3,25 @@ import Button from '../ui/Button'
 import { cn } from '../../utils/cn'
 
 function ConfirmModal({
-  open,
+  open = false,
   title = 'Confirm action',
   message = 'Are you sure you want to continue?',
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
   tone = 'danger',
+  loading = false,
   onConfirm,
   onClose,
+  onCancel,
 }) {
   if (!open) return null
+
+  const handleClose = onClose || onCancel
+
+  async function handleConfirmClick() {
+    if (loading) return
+    await onConfirm?.()
+  }
 
   return (
     <div className="fixed inset-0 z-[80] flex items-end justify-center bg-text-primary/40 p-4 sm:items-center">
@@ -20,7 +29,7 @@ function ConfirmModal({
         type="button"
         className="absolute inset-0 cursor-default"
         aria-label="Close dialog backdrop"
-        onClick={onClose}
+        onClick={handleClose}
       />
       <div
         role="dialog"
@@ -46,25 +55,23 @@ function ConfirmModal({
           <button
             type="button"
             aria-label="Close"
-            onClick={onClose}
+            onClick={handleClose}
             className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-text-secondary hover:bg-background"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
         <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <Button variant="outline" className="min-h-11" onClick={onClose}>
+          <Button variant="outline" className="min-h-11" disabled={loading} onClick={handleClose}>
             {cancelLabel}
           </Button>
           <Button
+            loading={loading}
             className={cn(
               'min-h-11',
               tone === 'danger' && '!bg-error hover:!bg-error/90',
             )}
-            onClick={() => {
-              onConfirm?.()
-              onClose?.()
-            }}
+            onClick={handleConfirmClick}
           >
             {confirmLabel}
           </Button>

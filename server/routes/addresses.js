@@ -7,23 +7,24 @@
 import express from 'express'
 import { supabase } from '../config/supabase.js'
 import { requireAuth } from '../middleware/auth.js'
+import { isValidUuid } from '../utils/sanitize.js'
 
 const router = express.Router()
 
 function normalizeAddressBody(body = {}) {
   const address_line1 = body.address_line1 || body.line1 || body.address || ''
   const address_line2 = body.address_line2 || body.line2 || null
-  const postal_code = body.postal_code || body.pincode || body.zip || ''
+  const postal_code = body.postal_code || body.pincode || body.postalCode || body.zip || ''
   return {
-    full_name: body.full_name || body.name || '',
-    phone: body.phone || '',
+    full_name: String(body.full_name || body.name || body.label || '').trim(),
+    phone: String(body.phone || '').trim(),
     address_line1: String(address_line1).trim(),
     address_line2: address_line2 ? String(address_line2).trim() : null,
     city: String(body.city || '').trim(),
     state: String(body.state || '').trim(),
     country: String(body.country || 'India').trim(),
     postal_code: String(postal_code).trim(),
-    is_default: Boolean(body.is_default),
+    is_default: Boolean(body.is_default ?? body.isDefault),
   }
 }
 
@@ -34,6 +35,9 @@ function mapAddressOut(row) {
     line1: row.address_line1,
     line2: row.address_line2,
     pincode: row.postal_code,
+    postalCode: row.postal_code,
+    label: row.full_name,
+    isDefault: row.is_default,
   }
 }
 
@@ -100,6 +104,9 @@ router.post('/', requireAuth, async (req, res) => {
 router.put('/:id', requireAuth, async (req, res) => {
   try {
     const { id } = req.params
+    if (!isValidUuid(id)) {
+      return res.status(404).json({ success: false, message: 'Address not found' })
+    }
     const { data: existing } = await supabase
       .from('addresses')
       .select('user_id')
@@ -113,7 +120,9 @@ router.put('/:id', requireAuth, async (req, res) => {
     const addr = normalizeAddressBody(req.body)
     const updates = { updated_at: new Date().toISOString() }
 
-    if (req.body.full_name !== undefined || req.body.name !== undefined) updates.full_name = addr.full_name
+    if (req.body.full_name !== undefined || req.body.name !== undefined || req.body.label !== undefined) {
+      updates.full_name = addr.full_name
+    }
     if (req.body.phone !== undefined) updates.phone = addr.phone
     if (req.body.address_line1 !== undefined || req.body.line1 !== undefined || req.body.address !== undefined) {
       updates.address_line1 = addr.address_line1
@@ -124,10 +133,12 @@ router.put('/:id', requireAuth, async (req, res) => {
     if (req.body.city !== undefined) updates.city = addr.city
     if (req.body.state !== undefined) updates.state = addr.state
     if (req.body.country !== undefined) updates.country = addr.country
-    if (req.body.postal_code !== undefined || req.body.pincode !== undefined) {
+    if (req.body.postal_code !== undefined || req.body.pincode !== undefined || req.body.postalCode !== undefined) {
       updates.postal_code = addr.postal_code
     }
-    if (req.body.is_default !== undefined) updates.is_default = addr.is_default
+    if (req.body.is_default !== undefined || req.body.isDefault !== undefined) {
+      updates.is_default = addr.is_default
+    }
 
     if (updates.is_default) {
       await supabase
@@ -157,6 +168,9 @@ router.put('/:id', requireAuth, async (req, res) => {
 
 router.delete('/:id', requireAuth, async (req, res) => {
   try {
+    if (!isValidUuid(req.params.id)) {
+      return res.status(404).json({ success: false, message: 'Address not found' })
+    }
     const { data: existing } = await supabase
       .from('addresses')
       .select('user_id')

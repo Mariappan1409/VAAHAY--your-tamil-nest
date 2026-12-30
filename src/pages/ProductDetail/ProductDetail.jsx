@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Heart, Star } from 'lucide-react'
 import { Container, PageWrapper } from '../../components/layout'
+import Seo from '../../components/seo/Seo'
 import { Alert, LoadingSpinner } from '../../components/common'
 import { Badge, Button, Card } from '../../components/ui'
 import Textarea from '../../components/ui/Textarea'
@@ -9,6 +10,7 @@ import { useCart } from '../../context/CartContext'
 import { useWishlist } from '../../context/WishlistContext'
 import { useAuth } from '../../context/AuthContext'
 import {
+  getCategories,
   getCategoryName,
   getProductById,
   getProductReviews,
@@ -22,19 +24,42 @@ function ProductDetail() {
   const { isWishlisted, toggleItem } = useWishlist()
   const { isAuthenticated, isCustomer } = useAuth()
   const [product, setProduct] = useState(null)
+  const [categories, setCategories] = useState([])
   const [reviews, setReviews] = useState([])
+  const [reviewsStatus, setReviewsStatus] = useState('loading')
   const [loading, setLoading] = useState(true)
   const [activeImage, setActiveImage] = useState(null)
+  const [cartFeedback, setCartFeedback] = useState('')
+  const [cartError, setCartError] = useState('')
   const reviewForm = useForm({ rating: '5', comment: '' })
 
   useEffect(() => {
+    const controller = new AbortController()
+    getCategories({ signal: controller.signal })
+      .then((rows) => {
+        if (!controller.signal.aborted) setCategories(rows || [])
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
     let active = true
-    setLoading(true)
-    Promise.all([getProductById(id), getProductReviews(id)])
-      .then(([productData, reviewData]) => {
-        if (!active) return
+    Promise.resolve().then(() => {
+      if (active) {
+        setLoading(true)
+        setReviewsStatus('loading')
+        setReviews([])
+        setCartFeedback('')
+        setCartError('')
+      }
+    })
+
+    getProductById(id, { signal: controller.signal })
+      .then((productData) => {
+        if (controller.signal.aborted) return
         setProduct(productData)
-        setReviews(Array.isArray(reviewData) ? reviewData : [])
         const images = productData?.images || []
         const primary =
           productData?.image_url ||
@@ -42,15 +67,30 @@ function ProductDetail() {
           images[0]?.image_url ||
           null
         setActiveImage(primary)
-        setLoading(false)
       })
       .catch(() => {
-        if (!active) return
+        if (controller.signal.aborted) return
         setProduct(null)
-        setLoading(false)
       })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
+
+    getProductReviews(id, { signal: controller.signal })
+      .then((reviewData) => {
+        if (controller.signal.aborted) return
+        setReviews(Array.isArray(reviewData) ? reviewData : [])
+        setReviewsStatus('ready')
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return
+        setReviews([])
+        setReviewsStatus('error')
+      })
+
     return () => {
       active = false
+      controller.abort()
     }
   }, [id])
 
@@ -64,7 +104,7 @@ function ProductDetail() {
 
   if (!product) {
     return (
-      <PageWrapper title="Product not found" narrow>
+      <PageWrapper title="Product not found" noindex narrow>
         <Button to="/shop">Back to shop</Button>
       </PageWrapper>
     )
@@ -117,8 +157,42 @@ function ProductDetail() {
     }
   }
 
+  const summary = product.short_description || product.description || `${product.name} from ${sellerName} on VAAHAY.`
+  const reviewScores =
+    reviewsStatus === 'ready'
+      ? reviews.map((review) => Number(review.rating)).filter((score) => score >= 1 && score <= 5)
+      : []
+  const productJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    name: product.name,
+    description: String(summary).slice(0, 500),
+    ...(product.sku ? { sku: product.sku } : {}),
+    ...(mainImage ? { image: mainImage } : {}),
+    ...(Number.isFinite(price)
+      ? {
+          offers: {
+            '@type': 'Offer',
+            priceCurrency: 'INR',
+            price: price.toFixed(2),
+            availability: inStock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+          },
+        }
+      : {}),
+    ...(reviewScores.length
+      ? {
+          aggregateRating: {
+            '@type': 'AggregateRating',
+            ratingValue: (reviewScores.reduce((sum, score) => sum + score, 0) / reviewScores.length).toFixed(1),
+            reviewCount: reviewScores.length,
+          },
+        }
+      : {}),
+  }
+
   return (
     <section className="section-spacing">
+      <Seo title={product.name} description={String(summary).slice(0, 160)} path={`/shop/${product.id}`} jsonLd={productJsonLd} />
       <Container>
         <div className="mb-6 text-sm text-text-secondary">
           <Link to="/shop" className="hover:text-primary">
@@ -135,6 +209,10 @@ function ProductDetail() {
                 <img
                   src={mainImage}
                   alt={product.name}
+                  width={960}
+                  height={720}
+                  decoding="async"
+                  fetchPriority="high"
                   className="min-h-[360px] w-full object-cover"
                 />
               ) : (
@@ -154,7 +232,15 @@ function ProductDetail() {
                       activeImage === url ? 'border-primary' : 'border-transparent'
                     }`}
                   >
-                    <img src={url} alt="" className="h-full w-full object-cover" />
+                    <img
+                      src={url}
+                      alt=""
+                      width={64}
+                      height={64}
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover"
+                    />
                   </button>
                 ))}
               </div>
@@ -163,7 +249,9 @@ function ProductDetail() {
 
           <div>
             <Badge variant="secondary">
-              {getCategoryName(product.category_id || product.category)}
+              {product.categoryName ||
+                product.category?.name ||
+                getCategoryName(product.category_id || product.category, categories)}
             </Badge>
             <h1 className="mt-3 font-heading text-4xl text-text-primary">{product.name}</h1>
             <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-text-secondary">
@@ -213,7 +301,16 @@ function ProductDetail() {
                 variant="secondary"
                 className="min-h-11"
                 disabled={!inStock}
-                onClick={() => addItem({ ...product, price, inStock })}
+                onClick={async () => {
+                  setCartError('')
+                  setCartFeedback('')
+                  try {
+                    await addItem({ ...product, price, inStock })
+                    setCartFeedback('Added to cart.')
+                  } catch (err) {
+                    setCartError(err.message || 'Could not add to cart.')
+                  }
+                }}
               >
                 {inStock ? 'Add to cart' : 'Sold out'}
               </Button>
@@ -231,6 +328,12 @@ function ProductDetail() {
                 Wishlist
               </Button>
             </div>
+            {(cartError || cartFeedback) && (
+              <div className="mt-3">
+                <Alert variant="error">{cartError}</Alert>
+                <Alert variant="success">{cartFeedback}</Alert>
+              </div>
+            )}
           </div>
         </div>
 
@@ -238,7 +341,13 @@ function ProductDetail() {
           <Card>
             <h2 className="font-heading text-2xl">Reviews</h2>
             <div className="mt-5 space-y-4">
-              {reviews.length === 0 && (
+              {reviewsStatus === 'loading' && (
+                <p className="text-sm text-text-secondary">Loading reviews…</p>
+              )}
+              {reviewsStatus === 'error' && (
+                <p className="text-sm text-text-secondary">Reviews could not be loaded.</p>
+              )}
+              {reviewsStatus === 'ready' && reviews.length === 0 && (
                 <p className="text-sm text-text-secondary">No reviews yet.</p>
               )}
               {reviews.map((review) => (
@@ -253,6 +362,12 @@ function ProductDetail() {
                   </div>
                   <p className="mt-1 text-sm text-accent">{review.rating} / 5</p>
                   <p className="mt-2 text-sm text-text-secondary">{review.comment}</p>
+                  {review.vendor_reply ? (
+                    <p className="mt-2 rounded-lg bg-background px-3 py-2 text-xs text-text-secondary">
+                      <span className="font-medium text-text-primary">Seller reply:</span>{' '}
+                      {review.vendor_reply}
+                    </p>
+                  ) : null}
                 </div>
               ))}
             </div>

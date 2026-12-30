@@ -68,15 +68,10 @@ function AdminOrders() {
     setActionLoading(true)
     try {
       await updateOrderItemStatus(order.id, item.id, next)
-      await load()
-      setSelectedOrder((prev) => {
-        if (!prev || prev.id !== order.id) return prev
-        const updated = (orders.find((o) => o.id === order.id) || prev)
-        return updated
-      })
-      // refresh selected from latest list after load
       const refreshed = await getAdminOrders({ search: filter, status: statusFilter })
-      const hit = (refreshed.items || []).find((o) => o.id === order.id)
+      const nextList = refreshed.items || refreshed || []
+      setOrders(nextList)
+      const hit = nextList.find((o) => o.id === order.id)
       if (hit) setSelectedOrder(hit)
     } catch (err) {
       alert(err.message || 'Failed to update item')

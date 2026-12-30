@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react'
+import { Suspense, useMemo, useState } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
+import { LoadingSpinner } from '../common'
 import AdminSidebar from './AdminSidebar'
 import AdminHeader from './AdminHeader'
 import { cn } from '../../utils/cn'
+import Seo from '../seo/Seo'
 
 const titles = {
   '/admin': 'Overview',
@@ -45,6 +47,7 @@ function AdminLayout() {
 
   return (
     <div className="min-h-screen bg-[#F8F5EF] font-body text-text-primary">
+      <Seo title={title} description="Private VAAHAY super admin area." noindex />
       <AdminSidebar
         collapsed={collapsed}
         onToggleCollapse={() => setCollapsed((value) => !value)}
@@ -60,7 +63,9 @@ function AdminLayout() {
       >
         <AdminHeader title={title} onMenuClick={() => setMobileOpen(true)} />
         <main className="px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
-          <Outlet />
+          <Suspense fallback={<LoadingSpinner className="min-h-[40vh]" label="Loading page" />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>

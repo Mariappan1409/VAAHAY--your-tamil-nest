@@ -1,4 +1,5 @@
 import { cn } from '../../utils/cn'
+import Seo from '../seo/Seo'
 import Container from './Container'
 
 function PageWrapper({
@@ -8,9 +9,12 @@ function PageWrapper({
   className = '',
   contentClassName = '',
   narrow = false,
+  noindex = false,
+  jsonLd = null,
 }) {
   return (
     <div className={cn('section-spacing', className)}>
+      <Seo title={title} description={description} noindex={noindex} jsonLd={jsonLd} />
       <Container className={cn(narrow && 'max-w-3xl', contentClassName)}>
         {(title || description) && (
           <header className="mb-10 max-w-2xl">

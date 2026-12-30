@@ -39,22 +39,22 @@ function Settings() {
       <Card className="space-y-4 p-5" hover={false}>
         <h2 className="font-heading text-2xl">{tab} settings</h2>
         <p className="text-sm text-text-secondary">
-          UI placeholders for {tab.toLowerCase()} configuration. No backend save.
+          {tab} settings are not saved from this screen. Commission and payment rules stay in the database and server.
         </p>
 
         {tab === 'General' && (
           <>
-            <Input label="Marketplace name" defaultValue="VAAHAY" />
-            <Input label="Support email" defaultValue="support@vaahay.com" />
-            <Input label="Default currency" defaultValue="INR" />
+            <Input label="Marketplace name" defaultValue="VAAHAY" disabled />
+            <Input label="Support email" defaultValue="support@vaahay.com" disabled />
+            <Input label="Default currency" defaultValue="INR" disabled />
           </>
         )}
 
         {tab === 'Commission' && (
           <>
-            <Input label="Default commission %" defaultValue="10" />
-            <Input label="Wellness category %" defaultValue="12" />
-            <Input label="Heritage category %" defaultValue="8" />
+            <Input label="Default commission %" defaultValue="10" disabled />
+            <Input label="Wellness category %" defaultValue="12" disabled />
+            <Input label="Heritage category %" defaultValue="8" disabled />
           </>
         )}
 
@@ -66,7 +66,7 @@ function Settings() {
                   key={country}
                   className="flex min-h-11 items-center gap-2 rounded-lg border border-secondary/40 px-3 text-sm"
                 >
-                  <input type="checkbox" defaultChecked className="accent-primary" />
+                  <input type="checkbox" defaultChecked disabled className="accent-primary" />
                   {country}
                 </label>
               ),
@@ -76,11 +76,13 @@ function Settings() {
 
         {!['General', 'Commission', 'Countries'].includes(tab) && (
           <div className="rounded-lg bg-background px-4 py-8 text-sm text-text-secondary">
-            Configure {tab.toLowerCase()} options here in a later integration phase.
+            {tab} is not configurable from this screen.
           </div>
         )}
 
-        <Button className="min-h-11">Save changes</Button>
+        <Button className="min-h-11" disabled>
+          Saving is not available
+        </Button>
       </Card>
     </div>
   )

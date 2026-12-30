@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { getCommissions } from '../../services/adminService'
-import { Card } from '../../components/ui'
 import { AdminTable } from '../../components/common'
 
 function AdminCommissions() {

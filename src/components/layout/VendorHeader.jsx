@@ -3,7 +3,6 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Bell, LogOut, Menu, Search, Settings, Store } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { getNotifications } from '../../services/vendorService'
-import { vendorStore } from '../../data/vendor'
 import { cn } from '../../utils/cn'
 
 function VendorHeader({ title, onMenuClick }) {
@@ -11,7 +10,7 @@ function VendorHeader({ title, onMenuClick }) {
   const navigate = useNavigate()
   const [profileOpen, setProfileOpen] = useState(false)
   const [unread, setUnread] = useState(0)
-  const displayName = user?.name || vendorStore.ownerName
+  const displayName = user?.name || user?.full_name || user?.email || 'Vendor'
 
   useEffect(() => {
     let cancelled = false
@@ -88,7 +87,7 @@ function VendorHeader({ title, onMenuClick }) {
                 {displayName}
               </span>
               <span className="block max-w-[140px] truncate text-xs text-text-secondary">
-                {vendorStore.storeName}
+                {user?.store_name || 'Vendor Store'}
               </span>
             </span>
           </button>

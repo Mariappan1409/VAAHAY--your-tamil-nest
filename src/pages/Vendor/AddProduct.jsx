@@ -125,11 +125,12 @@ function AddProduct() {
         price: parseFloat(form.values.price) || 0,
         compare_price: form.values.compare_at_price
           ? parseFloat(form.values.compare_at_price)
-          : undefined,
+          : null,
         sku: form.values.sku,
-        stock: parseInt(form.values.stock) || 0,
-        weight: form.values.weight ? parseFloat(form.values.weight) : undefined,
-        images: uploadedUrls.length ? uploadedUrls : form.values.images || [],
+        stock: parseInt(form.values.stock, 10) || 0,
+        weight: form.values.weight ? parseFloat(form.values.weight) : null,
+        status: form.values.status || 'PENDING_REVIEW',
+        images: uploadedUrls,
       }
 
       if (isEdit) {

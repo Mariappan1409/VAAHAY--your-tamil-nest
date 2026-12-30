@@ -1,17 +1,53 @@
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Button, Card } from '../../components/ui'
-import { StatusBadge } from '../../components/common'
-import { vendorApplications } from '../../data/admin'
+import { LoadingSpinner, StatusBadge } from '../../components/common'
+import { getVendorById, updateVendorStatus } from '../../services/adminService'
 
 function VendorApplicationDetail() {
   const { applicationId } = useParams()
   const navigate = useNavigate()
-  const app = vendorApplications.find((item) => item.id === applicationId)
+  const [vendor, setVendor] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
 
-  if (!app) {
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    getVendorById(applicationId)
+      .then((data) => {
+        if (active) setVendor(data)
+      })
+      .catch((err) => {
+        if (active) setError(err.message || 'Application not found')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [applicationId])
+
+  async function decide(status) {
+    setBusy(true)
+    setError('')
+    try {
+      await updateVendorStatus(applicationId, status)
+      navigate('/admin/vendor-applications')
+    } catch (err) {
+      setError(err.message || 'Could not update this application')
+      setBusy(false)
+    }
+  }
+
+  if (loading) return <LoadingSpinner label="Loading application" />
+
+  if (!vendor) {
     return (
       <Card className="p-6" hover={false}>
-        Application not found.
+        {error || 'Application not found.'}
         <Button to="/admin/vendor-applications" className="mt-4" variant="outline">
           Back
         </Button>
@@ -19,86 +55,50 @@ function VendorApplicationDetail() {
     )
   }
 
+  const applied = vendor.created_at
+    ? new Date(vendor.created_at).toLocaleDateString('en-IN')
+    : '—'
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <Link
-            to="/admin/vendor-applications"
-            className="text-sm text-primary hover:underline"
-          >
+          <Link to="/admin/vendor-applications" className="text-sm text-primary hover:underline">
             ← Applications
           </Link>
-          <h2 className="mt-1 font-heading text-3xl">{app.store}</h2>
-          <p className="text-sm text-text-secondary">
-            {app.seller} · Applied {app.appliedAt}
-          </p>
+          <h2 className="mt-1 font-heading text-3xl">{vendor.store_name}</h2>
+          <p className="text-sm text-text-secondary">Applied {applied}</p>
         </div>
-        <StatusBadge status={app.status} />
+        <StatusBadge status={vendor.status} />
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card className="space-y-3 p-5" hover={false}>
-          <h3 className="font-heading text-xl">Seller information</h3>
-          <Row label="Seller name" value={app.seller} />
-          <Row label="Email" value={app.email} />
-          <Row label="Phone" value={app.phone} />
-          <Row label="Country" value={app.country} />
-          <Row label="Address" value={app.address} />
-        </Card>
+      {error ? <p className="text-sm text-error">{error}</p> : null}
 
+      <div className="grid gap-4 lg:grid-cols-2">
         <Card className="space-y-3 p-5" hover={false}>
           <h3 className="font-heading text-xl">Store information</h3>
-          <Row label="Store name" value={app.store} />
-          <Row label="Business type" value={app.businessType} />
-          <Row label="Category" value={app.category} />
-          <Row label="Location" value={app.location} />
-          <div className="rounded-lg bg-background px-3 py-3 text-sm text-text-secondary">
-            Bank / payout details placeholder — account name, IFSC / SWIFT, payout currency.
-          </div>
-        </Card>
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card className="p-5" hover={false}>
-          <h3 className="font-heading text-xl">Documents</h3>
-          <ul className="mt-3 space-y-2">
-            {app.documents.map((doc) => (
-              <li
-                key={doc}
-                className="rounded-lg border border-secondary/40 bg-background px-3 py-3 text-sm"
-              >
-                {doc} — placeholder file
-              </li>
-            ))}
-          </ul>
+          <Row label="Store name" value={vendor.store_name} />
+          <Row label="Business type" value={vendor.business_type || '—'} />
+          <Row label="City" value={vendor.city || '—'} />
+          <Row label="State" value={vendor.state || '—'} />
+          <Row label="Country" value={vendor.country || '—'} />
+          <Row label="Phone" value={vendor.phone || '—'} />
         </Card>
 
         <Card className="p-5" hover={false}>
-          <h3 className="font-heading text-xl">Verification checklist</h3>
-          <ul className="mt-3 space-y-2">
-            {app.checklist.map((item) => (
-              <li key={item.label} className="flex items-center gap-2 text-sm">
-                <span
-                  className={`h-2.5 w-2.5 rounded-full ${
-                    item.done ? 'bg-success' : 'bg-secondary'
-                  }`}
-                />
-                {item.label}
-              </li>
-            ))}
-          </ul>
+          <h3 className="font-heading text-xl">Review</h3>
+          <p className="mt-2 text-sm text-text-secondary">
+            {vendor.description || 'No store description was provided.'}
+          </p>
           <div className="mt-5 flex flex-wrap gap-2">
-            <Button
-              className="min-h-11"
-              onClick={() => navigate('/admin/vendor-applications')}
-            >
+            <Button className="min-h-11" disabled={busy} onClick={() => decide('APPROVED')}>
               Approve
             </Button>
             <Button
               variant="outline"
               className="min-h-11"
-              onClick={() => navigate('/admin/vendor-applications')}
+              disabled={busy}
+              onClick={() => decide('REJECTED')}
             >
               Reject
             </Button>

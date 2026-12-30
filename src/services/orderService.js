@@ -104,6 +104,11 @@ export async function deleteAddress(addressId) {
   await del(`/addresses/${addressId}`)
 }
 
+export async function getPaymentConfig() {
+  const { data } = await get('/payments/config')
+  return data || { demo: false }
+}
+
 export async function initiatePayment(orderId, method = 'other') {
   const mapped =
     method === 'card' || method === 'credit_card'

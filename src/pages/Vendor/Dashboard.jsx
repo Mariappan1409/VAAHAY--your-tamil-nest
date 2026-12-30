@@ -148,7 +148,7 @@ function Dashboard() {
             <div>
               <h3 className="font-heading text-2xl">Wallet snapshot</h3>
               <p className="text-sm text-text-secondary">
-                Ledger-backed balances (mock)
+                Ledger-backed balances
               </p>
             </div>
             <Star className="h-5 w-5 text-accent" />
@@ -215,7 +215,7 @@ function Dashboard() {
                     to={`/vendor/orders/${r.id}`}
                     className="font-medium text-primary hover:underline"
                   >
-                    {r.id}
+                    {r.order_number || r.id?.slice(0, 8)}
                   </Link>
                 ),
               },
@@ -239,7 +239,7 @@ function Dashboard() {
                     to={`/vendor/orders/${r.id}`}
                     className="font-medium text-primary"
                   >
-                    {r.id}
+                    {r.order_number || r.id?.slice(0, 8)}
                   </Link>
                   <StatusBadge status={r.status} />
                 </div>

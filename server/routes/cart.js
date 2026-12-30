@@ -1,9 +1,9 @@
 /**
  * VAAHAY Cart Routes
  *
- * GET /api/cart - Get user's cart
+ * GET /api/cart - Get user's cart (live server prices, batched images & vendors)
  * POST /api/cart/items - Add item to cart
- * PUT /api/cart/items/:itemId - Update quantity
+ * PUT /api/cart/items/:itemId - Update quantity (strictly scoped to caller's cart)
  * DELETE /api/cart/items/:itemId - Remove item
  * DELETE /api/cart - Clear cart
  */
@@ -11,6 +11,7 @@
 import express from 'express'
 import { supabase } from '../config/supabase.js'
 import { requireAuth } from '../middleware/auth.js'
+import { isValidUuid, parseNonNegativeInt, parsePositiveInt } from '../utils/sanitize.js'
 
 const router = express.Router()
 
@@ -38,16 +39,26 @@ async function getOrCreateCart(profileId) {
   return newCart
 }
 
-async function getPrimaryImage(productId) {
+async function getPrimaryImagesMap(productIds) {
+  if (!productIds.length) return {}
   const { data } = await supabase
     .from('product_images')
-    .select('image_url, is_primary, sort_order')
-    .eq('product_id', productId)
+    .select('product_id, image_url, is_primary, sort_order')
+    .in('product_id', productIds)
     .order('sort_order', { ascending: true })
 
-  if (!data || data.length === 0) return null
-  const primary = data.find((i) => i.is_primary) || data[0]
-  return primary.image_url
+  const grouped = {}
+  for (const row of data || []) {
+    if (!grouped[row.product_id]) grouped[row.product_id] = []
+    grouped[row.product_id].push(row)
+  }
+
+  const out = {}
+  for (const [pid, list] of Object.entries(grouped)) {
+    const primary = list.find((i) => i.is_primary) || list[0]
+    out[pid] = primary?.image_url || null
+  }
+  return out
 }
 
 // ─── routes ─────────────────────────────────────────────────────────────────
@@ -71,31 +82,46 @@ router.get('/', requireAuth, async (req, res) => {
       return res.status(500).json({ success: false, message: 'Failed to fetch cart' })
     }
 
-    const enriched = await Promise.all(
-      (items || []).map(async (item) => {
-        const image_url = await getPrimaryImage(item.product_id)
-        const product = item.products
-          ? { ...item.products, image_url }
-          : null
+    const rows = items || []
+    const productIds = [...new Set(rows.map((r) => r.product_id).filter(Boolean))]
+    const vendorIds = [...new Set(rows.map((r) => r.vendor_id).filter(Boolean))]
 
-        const { data: vendorRow } = await supabase
-          .from('vendors')
-          .select('id, store_name, logo_url')
-          .eq('id', item.vendor_id)
-          .maybeSingle()
+    const [imagesByProduct, vendorsRes] = await Promise.all([
+      getPrimaryImagesMap(productIds),
+      vendorIds.length
+        ? supabase.from('vendors').select('id, store_name, logo_url').in('id', vendorIds)
+        : Promise.resolve({ data: [] }),
+    ])
 
-        return {
-          ...item,
-          products: product,
-          vendor: vendorRow || null,
-        }
-      }),
-    )
+    const vendorsById = Object.fromEntries((vendorsRes.data || []).map((v) => [v.id, v]))
+
+    const enriched = rows.map((item) => {
+      const livePrice =
+        item.products?.price !== undefined && item.products?.price !== null
+          ? parseFloat(item.products.price)
+          : parseFloat(item.unit_price)
+      const liveSubtotal = Math.round(livePrice * item.quantity * 100) / 100
+      const product = item.products
+        ? { ...item.products, image_url: imagesByProduct[item.product_id] || null }
+        : null
+
+      return {
+        ...item,
+        unit_price: livePrice,
+        subtotal: liveSubtotal,
+        available: Boolean(item.products && item.products.status === 'APPROVED' && item.products.stock > 0),
+        products: product,
+        vendor: vendorsById[item.vendor_id] || null,
+      }
+    })
+
+    const subtotal = Math.round(enriched.reduce((sum, i) => sum + i.subtotal, 0) * 100) / 100
 
     return res.status(200).json({
       success: true,
       data: {
         items: enriched,
+        subtotal,
       },
     })
   } catch (err) {
@@ -110,14 +136,18 @@ router.get('/', requireAuth, async (req, res) => {
  */
 router.post('/items', requireAuth, async (req, res) => {
   try {
-    const product_id = req.body.product_id || req.body.productId
-    const { quantity = 1 } = req.body
+    const body = req.body || {}
+    const product_id = body.product_id || body.productId
+    const rawQuantity = body.quantity === undefined ? 1 : body.quantity
 
-    if (!product_id) {
-      return res.status(400).json({ success: false, message: 'product_id is required' })
+    if (!product_id || !isValidUuid(product_id)) {
+      return res.status(400).json({ success: false, message: 'A valid product_id is required' })
     }
 
-    const qty = Math.max(parseInt(quantity) || 1, 1)
+    const qty = parsePositiveInt(rawQuantity)
+    if (qty === null || Number.isNaN(qty)) {
+      return res.status(400).json({ success: false, message: 'Quantity must be a positive integer' })
+    }
 
     const { data: product, error } = await supabase
       .from('products')
@@ -133,7 +163,7 @@ router.post('/items', requireAuth, async (req, res) => {
       return res.status(422).json({ success: false, message: 'Product is not available for purchase' })
     }
 
-    const availableStock = product.stock
+    const availableStock = Number(product.stock) || 0
     if (availableStock < qty) {
       return res.status(422).json({
         success: false,
@@ -162,11 +192,12 @@ router.post('/items', requireAuth, async (req, res) => {
         })
       }
 
-      const subtotal = Math.round(newQty * parseFloat(existing.unit_price) * 100) / 100
+      const subtotal = Math.round(newQty * unitPrice * 100) / 100
       const { data: updated, error: uErr } = await supabase
         .from('cart_items')
-        .update({ quantity: newQty, subtotal })
+        .update({ quantity: newQty, unit_price: unitPrice, subtotal })
         .eq('id', existing.id)
+        .eq('cart_id', cart.id)
         .select('*')
         .single()
 
@@ -210,15 +241,18 @@ router.post('/items', requireAuth, async (req, res) => {
 router.put('/items/:itemId', requireAuth, async (req, res) => {
   try {
     const { itemId } = req.params
-    const { quantity } = req.body
+    if (!isValidUuid(itemId)) {
+      return res.status(404).json({ success: false, message: 'Cart item not found' })
+    }
 
-    const qty = parseInt(quantity)
-    if (isNaN(qty) || qty < 0) {
+    const qty = parseNonNegativeInt(req.body?.quantity)
+    if (qty === null || Number.isNaN(qty)) {
       return res.status(400).json({ success: false, message: 'Quantity must be a non-negative integer' })
     }
 
+    const cart = await getOrCreateCart(req.user.profileId)
+
     if (qty === 0) {
-      const cart = await getOrCreateCart(req.user.profileId)
       const { error: delErr } = await supabase
         .from('cart_items')
         .delete()
@@ -232,18 +266,23 @@ router.put('/items/:itemId', requireAuth, async (req, res) => {
       return res.status(200).json({ success: true, message: 'Item removed from cart' })
     }
 
+    // Strict ownership scope: must belong to req.user's cart
     const { data: item, error } = await supabase
       .from('cart_items')
-      .select('product_id, unit_price, products ( stock )')
+      .select('id, cart_id, product_id, unit_price, products ( stock, price, status )')
       .eq('id', itemId)
+      .eq('cart_id', cart.id)
       .single()
 
     if (error || !item) {
       return res.status(404).json({ success: false, message: 'Cart item not found' })
     }
 
-    const availableStock = item.products?.stock ?? 0
+    if (!item.products || item.products.status !== 'APPROVED') {
+      return res.status(422).json({ success: false, message: 'Product is no longer available' })
+    }
 
+    const availableStock = Number(item.products.stock) || 0
     if (availableStock < qty) {
       return res.status(422).json({
         success: false,
@@ -252,13 +291,14 @@ router.put('/items/:itemId', requireAuth, async (req, res) => {
       })
     }
 
-    const unitPrice = parseFloat(item.unit_price)
+    const unitPrice = parseFloat(item.products.price ?? item.unit_price)
     const subtotal = Math.round(qty * unitPrice * 100) / 100
 
     const { data: updated, error: uErr } = await supabase
       .from('cart_items')
-      .update({ quantity: qty, subtotal })
+      .update({ quantity: qty, unit_price: unitPrice, subtotal })
       .eq('id', itemId)
+      .eq('cart_id', cart.id)
       .select('*')
       .single()
 

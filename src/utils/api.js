@@ -1,7 +1,9 @@
-import { getStorage, removeStorage } from './storage'
+import { getFirebaseIdToken, signOutFirebase } from '../lib/firebase'
 
-/** All API calls go to Express under /api (Vite proxies /api → :5000 in dev). */
-const BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
+/** Dev falls back to the local API. Production must set VITE_API_URL or serve /api on the same origin. */
+const BASE =
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV ? 'http://localhost:5000/api' : '/api')
 
 function normalizeEndpoint(endpoint) {
   if (!endpoint) return '/'
@@ -15,7 +17,7 @@ function normalizeEndpoint(endpoint) {
 }
 
 export async function api(endpoint, options = {}) {
-  const token = getStorage('vaahay_token')
+  const token = await getFirebaseIdToken()
   const url = `${BASE}${normalizeEndpoint(endpoint)}`
 
   const config = {
@@ -35,7 +37,10 @@ export async function api(endpoint, options = {}) {
     config.body = options.body
   }
 
-  const response = await fetch(url, config)
+  const response = await fetch(url, {
+    ...config,
+    signal: options.signal,
+  })
   const parsed = await response.json().catch(() => ({}))
 
   // Only clear session on 401 for authenticated endpoints — never for public browse
@@ -51,9 +56,8 @@ export async function api(endpoint, options = {}) {
         pathOnly === '/health')
 
     const hadToken = Boolean(token)
-    if (hadToken && !isPublicGet) {
-      removeStorage('vaahay_session')
-      removeStorage('vaahay_token')
+    if (hadToken && !isPublicGet && pathOnly !== '/auth/sync') {
+      await signOutFirebase()
       const path = window.location.pathname
       if (!path.includes('/login')) {
         window.location.href = path.startsWith('/admin')
@@ -83,7 +87,7 @@ export async function api(endpoint, options = {}) {
   }
 }
 
-export const get = (endpoint) => api(endpoint)
+export const get = (endpoint, options) => api(endpoint, options)
 export const post = (endpoint, body) => api(endpoint, { method: 'POST', body })
 export const put = (endpoint, body) => api(endpoint, { method: 'PUT', body })
 export const del = (endpoint) => api(endpoint, { method: 'DELETE' })

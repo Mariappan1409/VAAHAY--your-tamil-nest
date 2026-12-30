@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext'
 import {
   getAdminProducts,
   updateProductStatus,
+  updateProduct,
   createAdminProduct,
 } from '../../services/adminService'
 import { getCategories, uploadProductImage } from '../../services/productService'
@@ -108,9 +109,10 @@ function AdminProducts() {
   async function toggleFeature(product) {
     setFeatureLoading(product.id)
     try {
-      await updateProductStatus(product.id, 'APPROVED')
+      const nextFeatured = !product.is_featured
+      await updateProduct(product.id, { is_featured: nextFeatured })
       setProducts((prev) =>
-        prev.map((p) => (p.id === product.id ? { ...p, is_featured: !p.is_featured } : p)),
+        prev.map((p) => (p.id === product.id ? { ...p, is_featured: nextFeatured } : p)),
       )
     } catch (err) {
       alert('Failed: ' + err.message)

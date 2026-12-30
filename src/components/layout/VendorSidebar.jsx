@@ -18,7 +18,7 @@ import {
 } from 'lucide-react'
 import { theme } from '../../styles/theme'
 import { cn } from '../../utils/cn'
-import { vendorStore } from '../../data/vendor'
+import { useAuth } from '../../context/AuthContext'
 
 const navSections = [
   {
@@ -68,6 +68,10 @@ function VendorSidebar({
   mobileOpen,
   onCloseMobile,
 }) {
+  const { user } = useAuth()
+  const storeName = user?.store_name || user?.name || 'Your store'
+  const place = [user?.store_city, user?.store_country].filter(Boolean).join(', ')
+
   return (
     <>
       {mobileOpen && (
@@ -114,10 +118,10 @@ function VendorSidebar({
         {!collapsed && (
           <div className="hidden border-b border-secondary/40 px-4 py-3 lg:block">
             <p className="truncate text-sm font-medium text-text-primary">
-              {vendorStore.storeName}
+              {storeName}
             </p>
             <p className="truncate text-xs text-text-secondary">
-              {vendorStore.city}, {vendorStore.country}
+              {place || 'Store profile'}
             </p>
           </div>
         )}

@@ -50,6 +50,27 @@ function Banner({
   )
 
   useEffect(() => {
+    const first = slides[0]?.image
+    if (!first) return undefined
+    const link = document.createElement('link')
+    link.rel = 'preload'
+    link.as = 'image'
+    link.href = first
+    document.head.appendChild(link)
+    return () => link.remove()
+  }, [slides])
+
+  useEffect(() => {
+    if (total <= 1) return undefined
+    const next = slides[(index + 1) % total]?.image
+    if (!next) return undefined
+    const img = new Image()
+    img.decoding = 'async'
+    img.src = next
+    return undefined
+  }, [index, slides, total])
+
+  useEffect(() => {
     if (!autoPlay || paused || total <= 1) return undefined
     const timer = setInterval(() => {
       setIndex((prev) => (prev + 1) % total)
@@ -112,21 +133,20 @@ function Banner({
           role="img"
           aria-label={slide.alt || slide.title}
         >
-          <div
-            className={cn(
-              'absolute inset-0 bg-gradient-to-br object-cover',
-              !slide.image && tone.panel,
-            )}
-            style={
-              slide.image
-                ? {
-                    backgroundImage: `url(${slide.image})`,
-                    backgroundSize: 'cover',
-                    backgroundPosition: 'center',
-                  }
-                : undefined
-            }
-          />
+          {slide.image ? (
+            <img
+              src={slide.image}
+              alt=""
+              width={1280}
+              height={720}
+              decoding="async"
+              fetchPriority={index === 0 ? 'high' : 'auto'}
+              loading="eager"
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+          ) : (
+            <div className={cn('absolute inset-0 bg-gradient-to-br', tone.panel)} />
+          )}
 
           {/* Soft lifestyle composition (placeholder product imagery) */}
           <div className="absolute inset-0" aria-hidden="true">

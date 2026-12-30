@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react'
+import { Suspense, useMemo, useState } from 'react'
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import VendorSidebar from './VendorSidebar'
 import VendorHeader from './VendorHeader'
 import { useAuth } from '../../context/AuthContext'
 import { LoadingSpinner } from '../common'
 import { cn } from '../../utils/cn'
+import Seo from '../seo/Seo'
 
 const titles = {
   '/vendor': 'Dashboard',
@@ -40,14 +41,15 @@ function VendorLayout() {
     return <LoadingSpinner className="min-h-screen" label="Loading vendor panel" />
   }
 
-  // Only APPROVED vendors may use seller dashboard features
+  // Only APPROVED vendors may use seller dashboard features (fail closed)
   const vendorStatus = (user?.sellerStatus || user?.vendor_status || '').toUpperCase()
-  if (user?.role === 'vendor' && vendorStatus && vendorStatus !== 'APPROVED') {
+  if (user?.role === 'vendor' && vendorStatus !== 'APPROVED') {
     return <Navigate to="/seller/status" replace />
   }
 
   return (
     <div className="min-h-screen bg-[#F8F5EF] font-body text-text-primary">
+      <Seo title="Seller dashboard" description="Private VAAHAY seller area." noindex />
       <VendorSidebar
         collapsed={collapsed}
         onToggleCollapse={() => setCollapsed((value) => !value)}
@@ -63,7 +65,9 @@ function VendorLayout() {
       >
         <VendorHeader title={title} onMenuClick={() => setMobileOpen(true)} />
         <main className="px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
-          <Outlet />
+          <Suspense fallback={<LoadingSpinner className="min-h-[40vh]" label="Loading page" />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>

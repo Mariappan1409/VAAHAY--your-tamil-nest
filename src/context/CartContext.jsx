@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { getStorage, setStorage, removeStorage } from '../utils/storage'
 import { useAuth } from './AuthContext'
 import * as cartService from '../services/cartService'
@@ -58,15 +58,15 @@ export function CartProvider({ children }) {
 
       const guestItems = getStorage(GUEST_KEY, [])
       if (guestItems.length > 0) {
-        try {
-          for (const item of guestItems) {
-            if (!item?.id) continue
+        for (const item of guestItems) {
+          if (!item?.id) continue
+          try {
             await cartService.addToCart(item.id, item.quantity || 1)
+          } catch (err) {
+            console.warn('[cart] Skipping guest item during merge:', err.message)
           }
-          removeStorage(GUEST_KEY)
-        } catch (err) {
-          console.warn('[cart] Guest merge failed:', err.message)
         }
+        removeStorage(GUEST_KEY)
       }
 
       if (!cancelled) {
@@ -80,11 +80,24 @@ export function CartProvider({ children }) {
     }
   }, [isAuthenticated, user?.id, refreshFromApi, authLoading])
 
+  const cartMode = useRef(isAuthenticated ? 'user' : 'guest')
+
   useEffect(() => {
-    if (!isAuthenticated) {
+    const previous = cartMode.current
+    const next = isAuthenticated ? 'user' : 'guest'
+    cartMode.current = next
+
+    if (authLoading) return
+
+    if (next === 'guest' && previous === 'user') {
+      setItems(getStorage(GUEST_KEY, []))
+      return
+    }
+
+    if (next === 'guest') {
       setStorage(GUEST_KEY, items)
     }
-  }, [items, isAuthenticated])
+  }, [items, isAuthenticated, authLoading])
 
   const value = useMemo(() => {
     const count = items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0)

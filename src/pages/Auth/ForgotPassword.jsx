@@ -51,7 +51,7 @@ function ForgotPassword() {
             Back to login
           </Link>
           <Link to="/reset-password" className="text-primary hover:underline">
-            Have a reset token?
+            Opened the reset link?
           </Link>
         </div>
       </Card>

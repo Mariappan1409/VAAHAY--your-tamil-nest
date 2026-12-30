@@ -154,6 +154,16 @@ async function deleteAuthUsers() {
 // ──────────────────────────────────────────────────────────────
 
 async function main() {
+ if (process.env.VAAHAY_RESET_ALL_DATA !== 'I_UNDERSTAND_THIS_DELETES_EVERY_ROW') {
+ console.error('[seed:reset] Refused. This command deletes every business row, not only demo records.')
+ console.error('Use npm run seed:clean to remove identified demo records.')
+ process.exit(1)
+ }
+ if (process.env.NODE_ENV === 'production' || process.env.VAAHAY_ALLOW_DEMO !== '1') {
+ console.error('[seed:reset] Refused in production or without VAAHAY_ALLOW_DEMO=1.')
+ process.exit(1)
+ }
+
  const startTime = Date.now()
  console.log('\n🔄 VAAHAY Database Reset & Seed')
  console.log('═'.repeat(50))

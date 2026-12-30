@@ -7,7 +7,6 @@ import {
 import {
  Card,
  Select,
- Input,
 } from '../../components/ui'
 import { AdminTable, ConfirmModal } from '../../components/common'
 
@@ -99,6 +98,7 @@ function AdminReviews() {
  className="rounded-lg border border-secondary/70 bg-white px-2 py-1 text-xs"
  onClick={(e) => e.stopPropagation()}
  >
+ <option value="PENDING">Pending</option>
  <option value="APPROVED">Approve</option>
  <option value="REJECTED">Reject</option>
  <option value="FLAGGED">Flag</option>
@@ -110,11 +110,12 @@ function AdminReviews() {
 
  {confirmModal && (
  <ConfirmModal
+ open={Boolean(confirmModal)}
  title="Moderate review"
  message={`Set review to "${confirmModal.action}"?`}
  confirmLabel="Update"
  onConfirm={handleModerate}
- onCancel={() => setConfirmModal(null)}
+ onClose={() => setConfirmModal(null)}
  />
  )}
  </div>

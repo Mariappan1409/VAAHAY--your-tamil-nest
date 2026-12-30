@@ -1,110 +1,75 @@
+import { useEffect, useState } from 'react'
 import { Card } from '../../components/ui'
-import { AdminTable, SimpleChart, StatCard } from '../../components/common'
-import {
-  adminKpis,
-  countryStats,
-  formatINR,
-  products,
-  salesSeries,
-  vendors,
-} from '../../data/admin'
+import { AdminTable, LoadingSpinner, SimpleChart, StatCard } from '../../components/common'
+import { formatINR, getAdminAnalytics } from '../../services/adminService'
 
 function Analytics() {
-  const topVendors = [...vendors]
-    .filter((v) => v.status === 'approved')
-    .sort((a, b) => b.sales - a.sales)
-    .slice(0, 5)
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
 
-  const topProducts = [...products]
-    .filter((p) => p.status === 'published')
-    .sort((a, b) => b.price * b.stock - a.price * a.stock)
-    .slice(0, 5)
+  useEffect(() => {
+    let active = true
+    getAdminAnalytics('30d')
+      .then((result) => {
+        if (active) setData(result)
+      })
+      .catch((err) => {
+        if (active) setError(err.message || 'Failed to load analytics')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
 
-  const maxCountrySales = Math.max(...countryStats.map((c) => c.sales))
+  if (loading) return <LoadingSpinner label="Loading analytics" />
+
+  const vendors = [...(data?.vendors || [])].sort((a, b) => (b.totalSales || 0) - (a.totalSales || 0))
 
   return (
     <div className="space-y-6">
+      {error ? <p className="text-sm text-error">{error}</p> : null}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {adminKpis.slice(0, 6).map((kpi) => (
-          <StatCard
-            key={kpi.id}
-            label={kpi.label}
-            value={kpi.value}
-            change={kpi.change}
-          />
-        ))}
+        <StatCard label="Sales" value={formatINR(data?.totalSales || 0)} />
+        <StatCard label="Orders" value={data?.totalOrders || 0} />
+        <StatCard label="Vendors" value={vendors.length} />
       </div>
 
       <Card className="p-4 sm:p-5" hover={false}>
         <h2 className="font-heading text-2xl">Sales over time</h2>
         <p className="mt-1 text-sm text-text-secondary">
-          Gross sales, commission, vendor earnings, and order volume
+          Gross sales and order volume from recorded orders
         </p>
         <div className="mt-4">
-          <SimpleChart
-            data={salesSeries['6m']}
-            series={[
-              { key: 'gross', label: 'Sales', color: '#2F5D50' },
-              { key: 'commission', label: 'Commission', color: '#B68C3A' },
-              { key: 'orders', label: 'Orders', color: '#4B5563' },
-            ]}
-          />
+          {(data?.series || []).length === 0 ? (
+            <p className="py-8 text-center text-sm text-text-secondary">No sales yet.</p>
+          ) : (
+            <SimpleChart
+              data={data.series}
+              series={[
+                { key: 'gross', label: 'Sales', color: '#2F5D50' },
+                { key: 'orders', label: 'Orders', color: '#B68C3A' },
+              ]}
+            />
+          )}
         </div>
       </Card>
 
       <div>
-        <h2 className="mb-3 font-heading text-2xl">Country analytics</h2>
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {countryStats.map((c) => (
-            <Card key={c.country} className="p-4" hover={false}>
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="font-heading text-xl">{c.country}</h3>
-                <span className="text-sm font-semibold text-primary">
-                  {formatINR(c.sales)}
-                </span>
-              </div>
-              <p className="mt-1 text-xs text-text-secondary">
-                {c.orders} orders · {c.customers} customers
-              </p>
-              <div className="mt-3 h-2 overflow-hidden rounded-full bg-background">
-                <div
-                  className="h-full rounded-full bg-primary"
-                  style={{ width: `${(c.sales / maxCountrySales) * 100}%` }}
-                />
-              </div>
-            </Card>
-          ))}
-        </div>
-      </div>
-
-      <div className="grid gap-4 xl:grid-cols-2">
-        <div>
-          <h2 className="mb-3 font-heading text-2xl">Top vendors</h2>
-          <AdminTable
-            rows={topVendors}
-            columns={[
-              { key: 'store', label: 'Vendor' },
-              { key: 'sales', label: 'Sales', render: (r) => formatINR(r.sales) },
-              { key: 'orders', label: 'Orders' },
-              { key: 'products', label: 'Products' },
-              { key: 'rating', label: 'Rating' },
-              { key: 'commission', label: 'Commission', render: (r) => formatINR(r.commission) },
-            ]}
-          />
-        </div>
-        <div>
-          <h2 className="mb-3 font-heading text-2xl">Top products</h2>
-          <AdminTable
-            rows={topProducts}
-            columns={[
-              { key: 'name', label: 'Product' },
-              { key: 'vendor', label: 'Vendor' },
-              { key: 'price', label: 'Price', render: (r) => formatINR(r.price) },
-              { key: 'stock', label: 'Stock' },
-              { key: 'rating', label: 'Rating' },
-            ]}
-          />
-        </div>
+        <h2 className="mb-3 font-heading text-2xl">Vendors</h2>
+        <AdminTable
+          rows={vendors}
+          emptyMessage="No vendors registered yet."
+          columns={[
+            { key: 'store_name', label: 'Vendor' },
+            { key: 'status', label: 'Status' },
+            { key: 'totalSales', label: 'Sales', render: (r) => formatINR(r.totalSales || 0) },
+            { key: 'orderCount', label: 'Orders', render: (r) => r.orderCount || 0 },
+          ]}
+        />
       </div>
     </div>
   )

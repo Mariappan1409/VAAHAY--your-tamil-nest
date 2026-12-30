@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useParams } from 'react-router-dom'
 import { Button, Card, Select } from '../../components/ui'
 import {
   AdminTable,
@@ -26,6 +27,7 @@ function itemStatus(item) {
 }
 
 function VendorOrders() {
+  const { orderId } = useParams()
   const [orders, setOrders] = useState([])
   const [loading, setLoading] = useState(true)
   const [status, setStatus] = useState('')
@@ -50,6 +52,11 @@ function VendorOrders() {
   useEffect(() => {
     load()
   }, [status])
+
+  useEffect(() => {
+    if (!orderId) return
+    openDetail(orderId)
+  }, [orderId])
 
   async function openDetail(orderId) {
     setSelected(orderId)

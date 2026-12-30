@@ -6,7 +6,10 @@
  * Usage: node seed/run-seed.js
  */
 
+import { assertDemoScriptAllowed } from './demo-guard.js'
 import { seed } from './seed.js'
+
+assertDemoScriptAllowed('seed:demo')
 
 seed()
  .then(() => {

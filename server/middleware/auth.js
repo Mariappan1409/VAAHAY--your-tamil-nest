@@ -1,67 +1,33 @@
 /**
  * VAAHAY Auth Middleware
  *
- * - requireAuth : verifies JWT via Supabase Auth, attaches req.user
- * - requireRole : factory middleware for allowed roles
- * - requireSeller : ensures user is an approved vendor
- * - requireAdmin : ensures user is super_admin
- *
- * req.user contains:
- * - id: auth.users.id (the Supabase Auth user ID)
- * - email: user email
- * - profileId: profiles.id (FK used for cart, orders, addresses, wishlist)
- * - authUserId: same as id, kept for clarity
- * - role: profile role (customer, vendor, super_admin)
+ * requireAuth verifies a Firebase ID token, then loads role from profiles.
+ * Role is never taken from the token, request body, or client storage.
  */
 
 import { supabase } from '../config/supabase.js'
+import { verifyFirebaseRequest } from './firebaseAuth.js'
+import { loadProfileByFirebaseUid } from '../services/profileSync.js'
 
-/**
- * Verify the Authorization: Bearer <token> header using Supabase Auth.
- * profiles.id is NOT auth.users.id — never fall back to using the auth UUID as profileId.
- */
 export function requireAuth(req, res, next) {
-  const header = req.headers.authorization
-  if (!header || !header.startsWith('Bearer ')) {
-    return res.status(401).json({ success: false, message: 'Missing or invalid authorization header' })
-  }
-
-  const token = header.slice('Bearer '.length).trim()
-  if (!token || token === 'undefined' || token === 'null') {
-    return res.status(401).json({ success: false, message: 'Missing or invalid authorization header' })
-  }
-
   ;(async () => {
     try {
-      const { data, error } = await supabase.auth.getUser(token)
-
-      if (error || !data?.user) {
-        return res.status(401).json({ success: false, message: 'Invalid or expired token' })
-      }
-
-      const user = data.user
-      const { data: profile, error: profileErr } = await supabase
-        .from('profiles')
-        .select('id, role, full_name')
-        .eq('auth_user_id', user.id)
-        .maybeSingle()
-
-      if (profileErr) {
-        console.error('[auth] Profile lookup error:', profileErr.message)
-        return res.status(500).json({ success: false, message: 'Failed to resolve user profile' })
-      }
+      const decoded = await verifyFirebaseRequest(req)
+      const profile = await loadProfileByFirebaseUid(decoded.uid)
 
       if (!profile) {
         return res.status(403).json({
           success: false,
-          message: 'Profile not found for this account. Contact support or re-run demo account repair.',
+          message: 'Account profile not found. Sign in again to finish account setup.',
         })
       }
 
+      req.firebaseUser = decoded
       req.user = {
-        id: user.id,
-        email: user.email,
-        authUserId: user.id,
+        id: decoded.uid,
+        email: decoded.email || null,
+        authUserId: decoded.uid,
+        firebaseUid: decoded.uid,
         profileId: profile.id,
         role: profile.role,
         fullName: profile.full_name,
@@ -69,8 +35,12 @@ export function requireAuth(req, res, next) {
 
       next()
     } catch (err) {
-      console.error('[auth] Token verification error:', err)
-      return res.status(500).json({ success: false, message: 'Authentication failed' })
+      const status = err.status || 500
+      if (status >= 500) console.error('[auth] Token verification error:', err.message)
+      return res.status(status).json({
+        success: false,
+        message: status === 401 ? 'Invalid or expired token' : err.message || 'Authentication failed',
+      })
     }
   })()
 }
@@ -99,31 +69,35 @@ export function requireRole(allowedRoles) {
  * Attaches req.vendor with vendor row data.
  */
 export async function requireSeller(req, res, next) {
- if (!req.user) {
- return res.status(401).json({ success: false, message: 'Authentication required' })
- }
+  if (!req.user) {
+    return res.status(401).json({ success: false, message: 'Authentication required' })
+  }
 
- try {
- const { data: vendor, error } = await supabase
- .from('vendors')
- .select('id, status, commission_rate')
- .eq('profile_id', req.user.profileId)
- .single()
+  if (req.user.role !== 'vendor') {
+    return res.status(403).json({ success: false, message: 'Forbidden – vendor access only' })
+  }
 
- if (error || !vendor) {
- return res.status(403).json({ success: false, message: 'Vendor profile not found' })
- }
+  try {
+    const { data: vendor, error } = await supabase
+      .from('vendors')
+      .select('id, status, commission_rate')
+      .eq('profile_id', req.user.profileId)
+      .single()
 
- if (vendor.status !== 'APPROVED') {
- return res.status(403).json({ success: false, message: `Vendor account is ${vendor.status}` })
- }
+    if (error || !vendor) {
+      return res.status(403).json({ success: false, message: 'Vendor profile not found' })
+    }
 
- req.vendor = vendor
- next()
- } catch (err) {
- console.error('[auth] Seller check error:', err)
- return res.status(500).json({ success: false, message: 'Authorization failed' })
- }
+    if (vendor.status !== 'APPROVED') {
+      return res.status(403).json({ success: false, message: `Vendor account is ${vendor.status}` })
+    }
+
+    req.vendor = vendor
+    next()
+  } catch (err) {
+    console.error('[auth] Seller check error:', err)
+    return res.status(500).json({ success: false, message: 'Authorization failed' })
+  }
 }
 
 /**

@@ -13,6 +13,11 @@ let cachedPlatformIds = null
 let cacheAt = 0
 const CACHE_MS = 60_000
 
+export function clearPlatformVendorCache() {
+  cachedPlatformIds = null
+  cacheAt = 0
+}
+
 export async function getPlatformVendorIds() {
   const now = Date.now()
   if (cachedPlatformIds && now - cacheAt < CACHE_MS) return cachedPlatformIds
@@ -161,10 +166,10 @@ export async function canProcessOrderItem(user, itemVendorId) {
   if (user.role === 'vendor') {
     const { data: vendor } = await supabase
       .from('vendors')
-      .select('id')
+      .select('id, status')
       .eq('profile_id', user.profileId)
       .maybeSingle()
-    return Boolean(vendor && vendor.id === itemVendorId)
+    return Boolean(vendor && vendor.status === 'APPROVED' && vendor.id === itemVendorId)
   }
   if (user.role === 'super_admin') {
     return isPlatformVendorId(itemVendorId)
@@ -178,10 +183,10 @@ export async function enrichOrderItemsForUser(user, items) {
   if (user?.role === 'vendor') {
     const { data: vendor } = await supabase
       .from('vendors')
-      .select('id')
+      .select('id, status')
       .eq('profile_id', user.profileId)
       .maybeSingle()
-    vendorId = vendor?.id || null
+    vendorId = vendor?.status === 'APPROVED' ? vendor.id : null
   }
 
   return (items || []).map((item) => {

@@ -1,19 +1,27 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PageWrapper } from '../../components/layout'
-import { LoadingSpinner } from '../../components/common'
+import { EmptyState, LoadingSpinner } from '../../components/common'
 import { Card } from '../../components/ui'
-import { getCategories } from '../../services/productService'
+import { getCategories, isAbortError } from '../../services/productService'
 
 function Categories() {
   const [categories, setCategories] = useState([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    getCategories().then((data) => {
-      setCategories(data)
-      setLoading(false)
-    })
+    const controller = new AbortController()
+    getCategories({ signal: controller.signal })
+      .then((data) => {
+        if (!controller.signal.aborted) setCategories(data || [])
+      })
+      .catch((err) => {
+        if (!isAbortError(err)) setCategories([])
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
+    return () => controller.abort()
   }, [])
 
   return (
@@ -23,6 +31,13 @@ function Categories() {
     >
       {loading ? (
         <LoadingSpinner label="Loading categories" />
+      ) : categories.length === 0 ? (
+        <EmptyState
+          title="No categories yet"
+          description="Categories will appear here once published."
+          actionLabel="Open shop"
+          actionTo="/shop"
+        />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {categories.map((category) => (
@@ -32,9 +47,19 @@ function Categories() {
               className="block h-full"
             >
               <Card className="h-full overflow-hidden p-0" padding={false}>
-                <div className="placeholder-media h-40 rounded-none rounded-t-lg">
-                  <span className="text-sm">Category visual</span>
-                </div>
+                {category.image_url ? (
+                  <img
+                    src={category.image_url}
+                    alt={category.name}
+                    loading="lazy"
+                    decoding="async"
+                    className="h-40 w-full rounded-none rounded-t-lg object-cover"
+                  />
+                ) : (
+                  <div className="placeholder-media h-40 rounded-none rounded-t-lg">
+                    <span className="text-sm">{category.name}</span>
+                  </div>
+                )}
                 <div className="p-5">
                   <h2 className="font-heading text-2xl text-text-primary">
                     {category.name}

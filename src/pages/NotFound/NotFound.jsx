@@ -1,10 +1,12 @@
 import { Home } from 'lucide-react'
 import { Container } from '../../components/layout'
+import Seo from '../../components/seo/Seo'
 import { Button } from '../../components/ui'
 
 function NotFound() {
   return (
     <section className="section-spacing">
+      <Seo title="Page not found" description="This VAAHAY page does not exist." noindex />
       <Container className="flex min-h-[50vh] flex-col items-center justify-center text-center">
         <p className="font-hero text-7xl uppercase tracking-wide text-primary sm:text-8xl">
           404

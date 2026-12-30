@@ -13,6 +13,7 @@ import {
   failPayment,
   getAddresses,
   saveAddress,
+  getPaymentConfig,
 } from '../../services/orderService'
 import { useForm } from '../../hooks/useForm'
 
@@ -31,11 +32,12 @@ function Checkout() {
   const [loadingAddresses, setLoadingAddresses] = useState(true)
   const [paymentStatus, setPaymentStatus] = useState(null)
   const [completedOrder, setCompletedOrder] = useState(null)
+  const [demoPayments, setDemoPayments] = useState(false)
   const submittingRef = useRef(false)
 
   const form = useForm({
     addressId: '',
-    paymentMethod: 'demo_success',
+    paymentMethod: 'cod',
     full_name: user?.name || '',
     phone: user?.phone || '',
     line1: '',
@@ -44,6 +46,12 @@ function Checkout() {
     pincode: '',
     country: 'India',
   })
+
+  useEffect(() => {
+    getPaymentConfig()
+      .then((config) => setDemoPayments(Boolean(config?.demo)))
+      .catch(() => setDemoPayments(false))
+  }, [])
 
   useEffect(() => {
     if (!user) return
@@ -141,22 +149,26 @@ function Checkout() {
       const outcome = form.values.paymentMethod
       setPaymentStatus('processing')
 
-      if (outcome === 'demo_cancel') {
+      if (!demoPayments && outcome !== 'cod') {
+        throw new Error('Only cash on delivery is available until a payment provider is connected.')
+      }
+
+      if (demoPayments && outcome === 'demo_cancel') {
         setPaymentStatus('cancelled')
-        form.setError('Demo payment cancelled. Order remains unpaid. Your cart was not cleared.')
+        form.setError('Simulated payment cancelled. The order stays unpaid and the cart was not cleared.')
         return
       }
 
       const payment = await initiatePayment(order.id, outcome === 'cod' ? 'cod' : 'other')
 
-      if (outcome === 'demo_fail') {
+      if (demoPayments && outcome === 'demo_fail') {
         if (payment?.id) await failPayment(payment.id)
         setPaymentStatus('failed')
-        form.setError('Demo payment failed. Your cart was not cleared.')
+        form.setError('Simulated payment failed. No money was charged and the cart was not cleared.')
         return
       }
 
-      if (outcome !== 'cod') {
+      if (demoPayments && outcome !== 'cod') {
         if (!payment?.id) throw new Error('Payment initiation did not return a payment id')
         await confirmPayment(payment.id)
       }
@@ -174,7 +186,7 @@ function Checkout() {
 
   if (paymentStatus === 'success' && completedOrder) {
     return (
-      <PageWrapper title="Order confirmed" description="Demo payment completed successfully.">
+      <PageWrapper title="Order confirmed" description="Your order is stored. Payment status depends on the method you chose." noindex>
         <Card className="mx-auto max-w-lg text-center">
           <CheckCircle2 className="mx-auto mb-4 h-16 w-16 text-success" />
           <h2 className="font-heading text-2xl">Thank you for your order!</h2>
@@ -186,7 +198,14 @@ function Checkout() {
             was created in the database.
           </p>
           <p className="mt-1 text-sm text-text-secondary">
-            Payment: <span className="font-medium">DEMO PAYMENT · PAID</span>
+            Payment:{' '}
+            <span className="font-medium">
+              {form.values.paymentMethod === 'cod'
+                ? demoPayments
+                  ? 'Simulated cash on delivery. No money was collected.'
+                  : 'Cash on delivery. Payment is still pending.'
+                : 'Simulated payment recorded as paid. No money was charged.'}
+            </span>
           </p>
           <p className="mt-1 text-sm text-text-secondary">
             Total:{' '}
@@ -209,12 +228,14 @@ function Checkout() {
   const total = subtotal + shipping
 
   return (
-    <PageWrapper title="Checkout" description="Confirm address and demo payment to place your order.">
+    <PageWrapper title="Checkout" description="Confirm the delivery address and place the order." noindex>
       <form className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]" onSubmit={handleSubmit}>
         <Card className="space-y-4">
           <Alert variant="error">{form.error}</Alert>
           <div className="rounded-lg border border-accent/30 bg-accent/10 px-3 py-2 text-sm text-text-primary">
-            This is a <strong>DEMO PAYMENT</strong> prototype. No real money is charged.
+            {demoPayments
+              ? 'Development payments are simulated. No real money is charged.'
+              : 'Card and UPI are not connected. Cash on delivery places the order as unpaid.'}
           </div>
 
           <h2 className="font-heading text-2xl">Delivery address</h2>
@@ -288,14 +309,17 @@ function Checkout() {
             </div>
           )}
 
-          <h2 className="pt-2 font-heading text-2xl">Demo payment</h2>
+          <h2 className="pt-2 font-heading text-2xl">Payment</h2>
           <div className="space-y-2">
-            {[
-              ['demo_success', 'Demo Payment Success'],
-              ['demo_fail', 'Demo Payment Failed'],
-              ['demo_cancel', 'Demo Payment Cancelled'],
-              ['cod', 'Cash on Delivery (demo)'],
-            ].map(([value, label]) => (
+            {(demoPayments
+              ? [
+                  ['demo_success', 'Simulated payment success'],
+                  ['demo_fail', 'Simulated payment failed'],
+                  ['demo_cancel', 'Simulated payment cancelled'],
+                  ['cod', 'Cash on delivery'],
+                ]
+              : [['cod', 'Cash on delivery']]
+            ).map(([value, label]) => (
               <label
                 key={value}
                 className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-secondary/50 px-3"
@@ -348,7 +372,7 @@ function Checkout() {
           </div>
           <Button type="submit" className="w-full" loading={form.loading} disabled={form.loading}>
             <CreditCard className="h-4 w-4" />
-            Place demo order
+            Place order
           </Button>
           <Button type="button" variant="outline" className="w-full" onClick={() => navigate('/cart')}>
             Back to cart

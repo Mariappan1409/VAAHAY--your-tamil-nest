@@ -23,8 +23,17 @@ export async function getAdminDashboard(range = '30d') {
 }
 
 export async function getAdminAnalytics(range = '30d') {
- const { data } = await get(`/api/admin/analytics?range=${range}`)
- return data || {}
+ const salesRange = range === '6m' || range === '3m' || range === '1y' ? '90d' : range
+ const [sales, vendors] = await Promise.all([
+ get(`/api/admin/analytics/sales?range=${salesRange}`),
+ get('/api/admin/analytics/vendors'),
+ ])
+ return {
+ series: sales.data?.series || [],
+ totalSales: sales.data?.totalSales || 0,
+ totalOrders: sales.data?.totalOrders || 0,
+ vendors: vendors.data || [],
+ }
 }
 
 // Vendors
@@ -146,7 +155,7 @@ export async function getAdminReviews(filters = {}) {
 }
 
 export async function moderateReview(reviewId, action) {
- const { data } = await put(`/api/admin/reviews/${reviewId}`, { action })
+ const { data } = await put(`/api/admin/reviews/${reviewId}/status`, { status: action })
  return data
 }
 
@@ -168,7 +177,7 @@ export async function updateCommissionRules(rules) {
 
 // Withdrawals / Payouts
 export async function getWithdrawals(filters = {}) {
- const result = await get(`/api/admin/withdrawals${buildParams(filters)}`)
+ const result = await get(`/api/admin/payouts${buildParams(filters)}`)
  return { items: result.data || [], total: result.total || 0 }
 }
 
@@ -177,8 +186,11 @@ export async function getPayments(filters = {}) {
  return { items: result.data || [], total: result.total || 0 }
 }
 
-export async function processWithdrawal(withdrawalId, action, note) {
- const { data } = await post(`/api/admin/withdrawals/${withdrawalId}`, { action, note })
+export async function processWithdrawal(withdrawalId, status, note) {
+ const { data } = await put(`/api/admin/payouts/${withdrawalId}/status`, {
+ status,
+ notes: note,
+ })
  return data
 }
 
@@ -275,7 +287,8 @@ export async function sendAdminNotification(notification) {
 }
 
 // Reports
-export async function getReports(type, range = '30d') {
- const { data } = await get(`/api/admin/reports/${type}?range=${range}`)
+export async function getReports(type, filters = {}) {
+ const params = typeof filters === 'string' ? { range: filters } : filters
+ const { data } = await get(`/api/admin/reports/${encodeURIComponent(type)}${buildParams(params)}`)
  return data || {}
 }

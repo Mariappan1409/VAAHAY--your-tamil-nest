@@ -1,13 +1,13 @@
 import { EmptyState } from '../../components/common'
 
 /** Lightweight placeholder for Vendor stages not yet built. */
-function VendorComingSoon({ title, description, stage = 'later' }) {
+function VendorComingSoon({ title, description }) {
   return (
     <EmptyState
       title={title}
       description={
         description ||
-        `This section is planned for Stage ${stage}. Navigation and routing are ready.`
+        'This screen is not available yet and does not show sample store data.'
       }
     />
   )

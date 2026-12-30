@@ -1,39 +1,60 @@
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useState } from 'react'
 import { Button, Card } from '../../components/ui'
-import { AdminTable, ConfirmModal, StatusBadge } from '../../components/common'
-import { vendorApplications as appsData } from '../../data/admin'
+import { AdminTable, ConfirmModal, LoadingSpinner, StatusBadge } from '../../components/common'
+import { getVendors, updateVendorStatus } from '../../services/adminService'
 
 function VendorApplications() {
-  const [rows, setRows] = useState(appsData)
+  const [rows, setRows] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
   const [confirm, setConfirm] = useState(null)
 
-  function setStatus(id, status) {
-    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)))
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    getVendors({ status: 'PENDING', limit: 50 })
+      .then((result) => {
+        if (active) setRows(result.items || [])
+      })
+      .catch((err) => {
+        if (active) setError(err.message || 'Failed to load applications')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  async function setStatus(id, status) {
+    await updateVendorStatus(id, status)
+    setRows((prev) => prev.filter((row) => row.id !== id))
   }
+
+  if (loading) return <LoadingSpinner label="Loading applications" />
 
   return (
     <div className="space-y-4">
       <Card className="p-4" hover={false}>
-        <h2 className="font-heading text-xl">Pending & in-review applications</h2>
+        <h2 className="font-heading text-xl">Pending vendor applications</h2>
         <p className="mt-1 text-sm text-text-secondary">
-          Review seller documents, approve trusted vendors, or reject incomplete applications.
+          Review new stores and approve or reject them. Approved vendors can then add products.
         </p>
+        {error ? <p className="mt-3 text-sm text-error">{error}</p> : null}
       </Card>
 
       <AdminTable
         rows={rows}
-        emptyMessage="No vendor applications yet."
+        emptyMessage="No vendors registered yet."
         columns={[
-          { key: 'seller', label: 'Seller' },
-          { key: 'store', label: 'Store' },
-          { key: 'businessType', label: 'Business type' },
-          { key: 'country', label: 'Country' },
-          { key: 'appliedAt', label: 'Applied' },
+          { key: 'store_name', label: 'Store' },
+          { key: 'business_type', label: 'Business type', render: (r) => r.business_type || '—' },
+          { key: 'country', label: 'Country', render: (r) => r.country || '—' },
           {
-            key: 'documents',
-            label: 'Documents',
-            render: (r) => `${r.documents.length} files`,
+            key: 'created_at',
+            label: 'Applied',
+            render: (r) => (r.created_at ? new Date(r.created_at).toLocaleDateString('en-IN') : '—'),
           },
           { key: 'status', label: 'Status', render: (r) => <StatusBadge status={r.status} /> },
           {
@@ -44,7 +65,7 @@ function VendorApplications() {
                 <Button to={`/admin/vendor-applications/${r.id}`} size="sm" variant="outline">
                   View
                 </Button>
-                <Button size="sm" onClick={() => setStatus(r.id, 'approved')}>
+                <Button size="sm" onClick={() => setStatus(r.id, 'APPROVED')}>
                   Approve
                 </Button>
                 <Button
@@ -53,8 +74,8 @@ function VendorApplications() {
                   onClick={() =>
                     setConfirm({
                       title: 'Reject application',
-                      message: `Reject ${r.store}? This cannot be undone in the UI mock.`,
-                      action: () => setStatus(r.id, 'rejected'),
+                      message: `Reject ${r.store_name}? The vendor will stay rejected until you approve them.`,
+                      action: () => setStatus(r.id, 'REJECTED'),
                     })
                   }
                 >
@@ -68,10 +89,8 @@ function VendorApplications() {
           <Card className="p-3" hover={false}>
             <div className="flex items-start justify-between gap-2">
               <div>
-                <p className="font-medium">{r.store}</p>
-                <p className="text-xs text-text-secondary">
-                  {r.seller} · {r.country}
-                </p>
+                <p className="font-medium">{r.store_name}</p>
+                <p className="text-xs text-text-secondary">{r.country || 'Country not set'}</p>
               </div>
               <StatusBadge status={r.status} />
             </div>
@@ -79,7 +98,7 @@ function VendorApplications() {
               <Button to={`/admin/vendor-applications/${r.id}`} size="sm" variant="outline">
                 View
               </Button>
-              <Button size="sm" onClick={() => setStatus(r.id, 'approved')}>
+              <Button size="sm" onClick={() => setStatus(r.id, 'APPROVED')}>
                 Approve
               </Button>
             </div>
@@ -92,7 +111,10 @@ function VendorApplications() {
         title={confirm?.title}
         message={confirm?.message}
         confirmLabel="Reject"
-        onConfirm={confirm?.action}
+        onConfirm={() => {
+          confirm?.action?.()
+          setConfirm(null)
+        }}
         onClose={() => setConfirm(null)}
       />
     </div>

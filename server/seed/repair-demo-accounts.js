@@ -6,6 +6,9 @@
 
 import '../config/loadEnv.js'
 import { createClient } from '@supabase/supabase-js'
+import { assertDemoScriptAllowed } from './demo-guard.js'
+
+assertDemoScriptAllowed('seed:repair-demo')
 
 const url = process.env.SUPABASE_URL
 const secret = process.env.SUPABASE_SECRET_KEY

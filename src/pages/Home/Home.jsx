@@ -12,19 +12,26 @@ import {
   Shirt,
   Sofa,
   Sprout,
-  Star,
   Store,
   Timer,
   Utensils,
 } from 'lucide-react'
-import { Container } from '../../components/layout'
-import { Banner, Button, Card } from '../../components/ui'
+import Container from '../../components/layout/Container'
+import Banner from '../../components/ui/Banner'
+import Button from '../../components/ui/Button'
+import Card from '../../components/ui/Card'
 import ProductCard from '../../components/products/ProductCard'
-import { LoadingSpinner } from '../../components/common'
-import { getBanners, getCategories, getProducts } from '../../services/productService'
-import { popularCollections } from '../../data/marketplace'
+import Skeleton from '../../components/common/Skeleton'
+import {
+  getBanners,
+  getCategories,
+  getCategoryName,
+  getProducts,
+  isAbortError,
+} from '../../services/productService'
 import { shuffle } from '../../utils/shuffle'
 import { cn } from '../../utils/cn'
+import Seo from '../../components/seo/Seo'
 
 const iconMap = {
   Utensils,
@@ -58,36 +65,57 @@ function mapBanner(b, index) {
 }
 
 function Home() {
-  const [loading, setLoading] = useState(true)
   const [products, setProducts] = useState([])
   const [banners, setBanners] = useState([])
   const [categories, setCategories] = useState([])
-  const [error, setError] = useState('')
+  const [bannerStatus, setBannerStatus] = useState('loading')
+  const [categoryStatus, setCategoryStatus] = useState('loading')
+  const [productStatus, setProductStatus] = useState('loading')
+  const [productError, setProductError] = useState('')
 
   useEffect(() => {
-    let active = true
-    ;(async () => {
-      setLoading(true)
-      setError('')
-      try {
-        const [productRes, bannerRes, categoryRes] = await Promise.all([
-          getProducts({ limit: 40, sort: 'newest' }),
-          getBanners().catch(() => []),
-          getCategories().catch(() => []),
-        ])
-        if (!active) return
-        setProducts(productRes.items || [])
+    const controller = new AbortController()
+    const { signal } = controller
+
+    getBanners({ signal })
+      .then((bannerRes) => {
+        if (signal.aborted) return
         setBanners((bannerRes || []).map(mapBanner))
+        setBannerStatus('ready')
+      })
+      .catch((err) => {
+        if (signal.aborted || isAbortError(err)) return
+        setBanners([])
+        setBannerStatus('error')
+      })
+
+    getCategories({ signal })
+      .then((categoryRes) => {
+        if (signal.aborted) return
         setCategories(categoryRes || [])
-      } catch (err) {
-        if (active) setError(err.message || 'Failed to load marketplace')
-      } finally {
-        if (active) setLoading(false)
-      }
-    })()
-    return () => {
-      active = false
-    }
+        setCategoryStatus('ready')
+      })
+      .catch((err) => {
+        if (signal.aborted || isAbortError(err)) return
+        setCategories([])
+        setCategoryStatus('error')
+      })
+
+    getProducts({ limit: 12, sort: 'newest', fields: 'card', count: false, signal })
+      .then((productRes) => {
+        if (signal.aborted) return
+        setProducts(productRes.items || [])
+        setProductError('')
+        setProductStatus('ready')
+      })
+      .catch((err) => {
+        if (signal.aborted || isAbortError(err)) return
+        setProducts([])
+        setProductError(err.message || 'Failed to load products')
+        setProductStatus('error')
+      })
+
+    return () => controller.abort()
   }, [])
 
   const featured = useMemo(
@@ -105,44 +133,44 @@ function Home() {
     () =>
       products
         .filter((p) =>
-          String(p.category?.name || p.categoryName || '')
+          String(p.category?.name || p.categoryName || getCategoryName(p.category_id, categories) || '')
             .toLowerCase()
             .includes('wellness'),
         )
         .slice(0, 8),
-    [products],
+    [products, categories],
   )
   const heritage = useMemo(
     () =>
       products
         .filter((p) =>
           /heritage|traditional|tamil/i.test(
-            `${p.name} ${p.category?.name || ''} ${p.short_description || ''}`,
+            `${p.name} ${p.category?.name || getCategoryName(p.category_id, categories) || ''} ${p.short_description || ''}`,
           ),
         )
         .slice(0, 8),
-    [products],
+    [products, categories],
   )
 
-  const categoryCards = (categories.length
-    ? categories.slice(0, 10)
-    : popularCollections
-  ).map((c, i) => ({
+  const categoryCards = categories.slice(0, 10).map((c, i) => ({
     id: c.id || c.slug || i,
     name: c.name,
     to: c.slug ? `/shop?category=${c.id || c.slug}` : c.to || '/shop',
     icon: Object.keys(iconMap)[i % Object.keys(iconMap).length],
   }))
 
-  if (loading) {
-    return <LoadingSpinner className="min-h-[50vh]" label="Loading marketplace" />
-  }
-
   return (
     <div className="pb-8">
+      <Seo
+        title="Your Tamil nest"
+        description="Shop Tamil heritage, eco-friendly, traditional, and wellness products from VAAHAY vendors and the VAAHAY platform."
+        path="/"
+      />
       <section className="pt-3 sm:pt-4">
         <Container>
-          {banners.length > 0 ? (
+          {bannerStatus === 'loading' ? (
+            <Skeleton className="h-[200px] w-full rounded-xl sm:h-[240px] md:h-[440px] lg:h-[500px]" />
+          ) : banners.length > 0 ? (
             <Banner slides={banners} />
           ) : (
             <Banner
@@ -162,15 +190,26 @@ function Home() {
         </Container>
       </section>
 
-      {error && (
+      {productError && (
         <Container>
-          <p className="mt-4 rounded-lg bg-error/10 px-4 py-3 text-sm text-error">{error}</p>
+          <p className="mt-4 rounded-lg bg-error/10 px-4 py-3 text-sm text-error">{productError}</p>
         </Container>
       )}
 
       <section className="section-marketplace">
         <Container>
           <SectionHeader title="Shop by category" actionLabel="All categories" actionTo="/categories" />
+          {categoryStatus === 'loading' ? (
+            <div className="scroll-rail lg:grid lg:grid-cols-6 lg:gap-3 lg:overflow-visible">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <Skeleton key={i} className="h-[104px] w-[104px] shrink-0 sm:w-[118px] lg:w-auto" />
+              ))}
+            </div>
+          ) : categoryCards.length === 0 ? (
+            <p className="rounded-xl bg-white px-4 py-8 text-center text-sm text-text-secondary shadow-soft">
+              No categories yet.
+            </p>
+          ) : (
           <div className="scroll-rail lg:grid lg:grid-cols-6 lg:gap-3 lg:overflow-visible">
             {categoryCards.map((category) => {
               const Icon = iconMap[category.icon] || Store
@@ -188,9 +227,23 @@ function Home() {
               )
             })}
           </div>
+          )}
         </Container>
       </section>
 
+      {productStatus === 'loading' ? (
+        <section className="section-marketplace bg-white/50">
+          <Container>
+            <SectionHeader title="Featured products" actionLabel="View all" actionTo="/shop" />
+            <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <Skeleton key={i} className="h-[340px]" />
+              ))}
+            </div>
+          </Container>
+        </section>
+      ) : (
+        <>
       <ProductGridSection
         title="Featured products"
         actionTo="/shop"
@@ -263,8 +316,10 @@ function Home() {
           )}
         </>
       )}
+        </>
+      )}
 
-      {!products.length && (
+      {productStatus !== 'loading' && !products.length && (
         <Container>
           <Card className="mt-6 p-8 text-center" hover={false}>
             <Store className="mx-auto h-10 w-10 text-primary" />

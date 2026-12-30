@@ -3,14 +3,12 @@ import { Link } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import {
  getVendors,
- getVendorById,
  updateVendorStatus,
 } from '../../services/adminService'
 import {
  Button,
  Card,
  Input,
- Select,
 } from '../../components/ui'
 import { AdminTable, StatusBadge, ConfirmModal } from '../../components/common'
 
@@ -128,12 +126,13 @@ function AdminVendors() {
 
  {confirmModal && (
  <ConfirmModal
+ open={Boolean(confirmModal)}
  title={`Change vendor status`}
  message={`Set "${confirmModal.storeName}" to "${confirmModal.newStatus}"?`}
  confirmLabel="Update"
  loading={actionLoading}
  onConfirm={handleStatusChange}
- onCancel={() => setConfirmModal(null)}
+ onClose={() => setConfirmModal(null)}
  />
  )}
  </div>

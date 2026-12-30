@@ -150,11 +150,12 @@ function AdminCategories() {
 
  {confirmDelete && (
  <ConfirmModal
+ open={Boolean(confirmDelete)}
  title="Delete category"
  message={`Delete "${confirmDelete.name}"? This cannot be undone.`}
  confirmLabel="Delete"
  onConfirm={handleDelete}
- onCancel={() => setConfirmDelete(null)}
+ onClose={() => setConfirmDelete(null)}
  />
  )}
  </div>

@@ -3,16 +3,12 @@ import { Link } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import {
  getCustomers,
- getCustomerById,
- updateCustomerStatus,
 } from '../../services/adminService'
 import {
- Button,
  Card,
  Input,
- Select,
 } from '../../components/ui'
-import { AdminTable, StatusBadge, ConfirmModal } from '../../components/common'
+import { AdminTable, StatusBadge } from '../../components/common'
 
 function AdminCustomers() {
  const { user } = useAuth()

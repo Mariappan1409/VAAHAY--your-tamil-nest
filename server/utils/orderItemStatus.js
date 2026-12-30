@@ -28,7 +28,7 @@ export async function updateOrderItemStatus({ user, orderId, itemId, status }) {
 
   const { data: item, error: iErr } = await supabase
     .from('order_items')
-    .select('id, vendor_id, status, product_name, order_id')
+    .select('id, vendor_id, product_id, quantity, status, product_name, order_id')
     .eq('id', itemId)
     .eq('order_id', orderId)
     .single()
@@ -51,7 +51,7 @@ export async function updateOrderItemStatus({ user, orderId, itemId, status }) {
 
   const current = item.status || 'PLACED'
   const transitions = ITEM_TRANSITIONS[current] || []
-  if (current !== 'CANCELLED' && !transitions.includes(status) && current !== status) {
+  if (current !== status && !transitions.includes(status)) {
     return {
       ok: false,
       status: 422,
@@ -78,6 +78,55 @@ export async function updateOrderItemStatus({ user, orderId, itemId, status }) {
       message: uErr?.message?.includes('status')
         ? 'order_items.status missing — apply migration 004_order_item_status.sql'
         : 'Failed to update order item status',
+    }
+  }
+
+  // Restore inventory if cancelling an item whose stock was decremented on payment/COD
+  if (status === 'CANCELLED' && current !== 'CANCELLED') {
+    const { data: saleTx } = await supabase
+      .from('inventory_transactions')
+      .select('id')
+      .eq('reference_id', orderId)
+      .eq('product_id', item.product_id)
+      .eq('type', 'SALE')
+      .limit(1)
+      .maybeSingle()
+
+    const { data: existingReturn } = await supabase
+      .from('inventory_transactions')
+      .select('id')
+      .eq('reference_id', item.id)
+      .eq('product_id', item.product_id)
+      .eq('type', 'RETURN')
+      .limit(1)
+      .maybeSingle()
+
+    if (saleTx && !existingReturn) {
+      const { error: rpcErr } = await supabase.rpc('increment_product_stock', {
+        p_product_id: item.product_id,
+        p_qty: item.quantity,
+      })
+      if (rpcErr) {
+        const { data: prod } = await supabase
+          .from('products')
+          .select('stock')
+          .eq('id', item.product_id)
+          .single()
+        if (prod) {
+          await supabase
+            .from('products')
+            .update({ stock: prod.stock + item.quantity })
+            .eq('id', item.product_id)
+        }
+      }
+      await supabase.from('inventory_transactions').insert({
+        product_id: item.product_id,
+        vendor_id: item.vendor_id,
+        type: 'RETURN',
+        quantity: item.quantity,
+        reference_id: item.id,
+        notes: `Stock restored after item cancellation on order ${order.order_number}`,
+      })
     }
   }
 

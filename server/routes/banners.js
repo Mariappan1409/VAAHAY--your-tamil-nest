@@ -19,7 +19,7 @@ router.get('/', async (_req, res) => {
 
     const { data, error } = await supabase
       .from('banners')
-      .select('*')
+      .select('id, title, description, image_url, cta_text, cta_link, sort_order, is_active, start_date, end_date')
       .eq('is_active', true)
       .order('sort_order', { ascending: true })
 
@@ -34,6 +34,7 @@ router.get('/', async (_req, res) => {
       return true
     })
 
+    res.set('Cache-Control', 'public, max-age=60')
     return res.status(200).json({ success: true, data: banners })
   } catch (err) {
     console.error('[banners] Unexpected error:', err)

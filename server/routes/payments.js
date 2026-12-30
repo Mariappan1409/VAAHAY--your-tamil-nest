@@ -3,14 +3,16 @@
  *
  * Schema: method IN (credit_card, debit_card, upi, net_banking, wallet, cod, other)
  *         status IN (PENDING, SUCCESS, FAILED, CANCELLED, REFUNDED)
- * Demo payments use method "other" with gateway_response.label = "DEMO PAYMENT".
- * Order.payment_status uses PAID/FAILED (orders table), not payments.status.
+ * Order.payment_status uses PENDING/PAID/FAILED/REFUNDED.
+ * Production refuses simulated payment confirmation; COD leaves payment_status = PENDING.
  */
 
 import express from 'express'
 import { supabase } from '../config/supabase.js'
 import { requireAuth } from '../middleware/auth.js'
 import { notifyUser, notifyAdmins } from '../utils/notifications.js'
+import { demoPaymentsAllowed } from '../utils/paymentsMode.js'
+import { isValidUuid } from '../utils/sanitize.js'
 
 const router = express.Router()
 
@@ -48,9 +50,18 @@ async function decrementStock(productId, qty) {
       .eq('id', productId)
       .single()
     if (product && product.stock <= 0) {
-      await supabase.from('products').update({ status: 'OUT_OF_STOCK' }).eq('id', productId).eq('status', 'APPROVED')
+      await supabase
+        .from('products')
+        .update({ status: 'OUT_OF_STOCK' })
+        .eq('id', productId)
+        .eq('status', 'APPROVED')
     }
     return true
+  }
+
+  // If the RPC explicitly reported insufficient stock, do not bypass it with a non-atomic fallback
+  if (/insufficient stock/i.test(rpcErr.message || '')) {
+    return false
   }
 
   console.error('[payments] RPC decrement failed, falling back:', rpcErr.message)
@@ -62,39 +73,102 @@ async function decrementStock(productId, qty) {
 
   if (!product || product.stock < qty) return false
 
-  const { error: updErr } = await supabase
+  const { data: updatedRows, error: updErr } = await supabase
     .from('products')
     .update({ stock: product.stock - qty })
     .eq('id', productId)
     .gte('stock', qty)
+    .select('id, stock')
 
-  if (!updErr && product.stock - qty <= 0) {
-    await supabase.from('products').update({ status: 'OUT_OF_STOCK' }).eq('id', productId).eq('status', 'APPROVED')
+  if (updErr || !updatedRows || updatedRows.length === 0) return false
+
+  if (updatedRows[0].stock <= 0) {
+    await supabase
+      .from('products')
+      .update({ status: 'OUT_OF_STOCK' })
+      .eq('id', productId)
+      .eq('status', 'APPROVED')
   }
 
-  return !updErr
+  return true
 }
 
+async function rollbackStock(decrementedItems) {
+  for (const item of decrementedItems) {
+    const { error: rpcErr } = await supabase.rpc('increment_product_stock', {
+      p_product_id: item.product_id,
+      p_qty: item.quantity,
+    })
+    if (rpcErr) {
+      const { data: product } = await supabase
+        .from('products')
+        .select('stock')
+        .eq('id', item.product_id)
+        .single()
+      if (product) {
+        await supabase
+          .from('products')
+          .update({ stock: product.stock + item.quantity })
+          .eq('id', item.product_id)
+      }
+    }
+    await supabase
+      .from('products')
+      .update({ status: 'APPROVED' })
+      .eq('id', item.product_id)
+      .eq('status', 'OUT_OF_STOCK')
+  }
+}
+
+/**
+ * Atomically reserve/decrement stock for all items in an order.
+ * If ANY item lacks stock (e.g. concurrent purchase), rolls back all prior decrements
+ * and returns { ok: false, message }.
+ */
 async function applyPaidInventory(orderId) {
+  // Prevent double inventory deduction for the same order
+  const { data: existingSales } = await supabase
+    .from('inventory_transactions')
+    .select('id')
+    .eq('reference_id', orderId)
+    .eq('type', 'SALE')
+    .limit(1)
+
+  if (existingSales && existingSales.length > 0) {
+    return { ok: true, alreadyApplied: true }
+  }
+
   const { data: items } = await supabase
     .from('order_items')
-    .select('id, product_id, vendor_id, quantity')
+    .select('id, product_id, product_name, vendor_id, quantity')
     .eq('order_id', orderId)
+
+  const decremented = []
 
   for (const item of items || []) {
     const ok = await decrementStock(item.product_id, item.quantity)
     if (!ok) {
-      console.error('[payments] Stock decrement failed for', item.product_id)
+      await rollbackStock(decremented)
+      return {
+        ok: false,
+        message: `Insufficient stock for "${item.product_name || 'product'}". Order cannot be confirmed.`,
+      }
     }
+    decremented.push(item)
+  }
+
+  for (const item of decremented) {
     await supabase.from('inventory_transactions').insert({
       product_id: item.product_id,
       vendor_id: item.vendor_id,
       type: 'SALE',
       quantity: -item.quantity,
       reference_id: orderId,
-      notes: `Sale after payment for order ${orderId}`,
+      notes: `Sale after confirmation for order ${orderId}`,
     })
   }
+
+  return { ok: true, alreadyApplied: false }
 }
 
 async function clearCustomerCart(profileId) {
@@ -109,17 +183,22 @@ async function clearCustomerCart(profileId) {
   }
 }
 
+router.get('/config', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  return res.json({ success: true, data: { demo: demoPaymentsAllowed() } })
+})
+
 router.post('/initiate', requireAuth, async (req, res) => {
   try {
-    const { order_id, method } = req.body
+    const { order_id, method } = req.body || {}
 
-    if (!order_id) {
-      return res.status(400).json({ success: false, message: 'order_id is required' })
+    if (!order_id || !isValidUuid(order_id)) {
+      return res.status(400).json({ success: false, message: 'A valid order_id is required' })
     }
 
     const { data: order, error } = await supabase
       .from('orders')
-      .select('id, customer_id, total, status, payment_status')
+      .select('id, order_number, customer_id, total, status, payment_status, payment_method')
       .eq('id', order_id)
       .eq('customer_id', req.user.profileId)
       .single()
@@ -139,15 +218,45 @@ router.post('/initiate', requireAuth, async (req, res) => {
     const payMethod = normalizeMethod(method)
 
     if (payMethod === 'cod') {
+      // Idempotency guard: prevent double COD confirmation & double stock decrement
+      const { data: existingCod } = await supabase
+        .from('payments')
+        .select('*')
+        .eq('order_id', order_id)
+        .eq('method', 'cod')
+        .in('status', ['PENDING', 'SUCCESS'])
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+
+      if (existingCod && order.status !== 'PLACED') {
+        return res.status(200).json({
+          success: true,
+          data: existingCod,
+          message: 'Cash on delivery order is already confirmed.',
+        })
+      }
+
+      // Reserve inventory BEFORE confirming COD order to prevent concurrent overselling
+      const inv = await applyPaidInventory(order_id)
+      if (!inv.ok) {
+        return res.status(409).json({ success: false, message: inv.message })
+      }
+
+      const simulated = demoPaymentsAllowed()
       const { data: payment, error: payErr } = await supabase
         .from('payments')
         .insert({
           order_id,
           amount: order.total,
           method: 'cod',
-          status: 'SUCCESS',
+          status: simulated ? 'SUCCESS' : 'PENDING',
           transaction_id: `cod-${Date.now()}`,
-          gateway_response: { demo: true, label: 'COD' },
+          gateway_response: {
+            simulated,
+            label: simulated ? 'SIMULATED_COD' : 'COD',
+            collected: false,
+          },
         })
         .select()
         .single()
@@ -160,27 +269,29 @@ router.post('/initiate', requireAuth, async (req, res) => {
       await supabase
         .from('orders')
         .update({
-          payment_status: 'PAID',
+          payment_status: simulated ? 'PAID' : 'PENDING',
           payment_method: 'cod',
           status: 'CONFIRMED',
           updated_at: new Date().toISOString(),
         })
         .eq('id', order_id)
 
-      await applyPaidInventory(order_id)
+      await supabase
+        .from('order_items')
+        .update({ status: 'CONFIRMED' })
+        .eq('order_id', order_id)
+        .eq('status', 'PLACED')
+
       await clearCustomerCart(req.user.profileId)
 
-      const { data: paidOrder } = await supabase
-        .from('orders')
-        .select('order_number')
-        .eq('id', order_id)
-        .maybeSingle()
-      const orderNumber = paidOrder?.order_number || order_id
+      const orderNumber = order.order_number || order_id
 
       await notifyUser({
         userId: req.user.profileId,
-        title: 'Payment successful',
-        message: `COD confirmed for order #${orderNumber}.`,
+        title: simulated ? 'Simulated COD recorded' : 'Cash on delivery confirmed',
+        message: simulated
+          ? `Simulated COD recorded for order #${orderNumber}. No money was collected.`
+          : `Cash on delivery placed for order #${orderNumber}. Payment is still pending.`,
         type: 'payment',
         data: { order_id, order_number: orderNumber },
       })
@@ -192,16 +303,27 @@ router.post('/initiate', requireAuth, async (req, res) => {
         data: { order_id, order_number: orderNumber, status: 'CONFIRMED' },
       })
       await notifyAdmins({
-        title: 'Payment received',
-        message: `COD payment recorded for order #${orderNumber}.`,
+        title: simulated ? 'Simulated COD received' : 'COD order confirmed',
+        message: simulated
+          ? `Simulated COD recorded for order #${orderNumber}.`
+          : `COD order #${orderNumber} is confirmed and unpaid.`,
         type: 'payment',
         data: { order_id, order_number: orderNumber },
       })
 
       return res.status(200).json({
         success: true,
-        data: payment || { method: 'cod', status: 'SUCCESS', order_id },
-        message: 'Cash on delivery confirmed',
+        data: payment || { method: 'cod', status: simulated ? 'SUCCESS' : 'PENDING', order_id },
+        message: simulated
+          ? 'Simulated cash on delivery recorded. No money was collected.'
+          : 'Order placed. Cash on delivery is unpaid until it is collected.',
+      })
+    }
+
+    if (!demoPaymentsAllowed()) {
+      return res.status(503).json({
+        success: false,
+        message: 'Card and UPI payments are not connected. No charge was made.',
       })
     }
 
@@ -219,7 +341,7 @@ router.post('/initiate', requireAuth, async (req, res) => {
       return res.status(200).json({
         success: true,
         data: existing,
-        message: 'Demo payment ready',
+        message: 'Simulated payment is ready. No money will be charged.',
       })
     }
 
@@ -234,9 +356,9 @@ router.post('/initiate', requireAuth, async (req, res) => {
         status: 'PENDING',
         transaction_id: transactionId,
         gateway_response: {
-          demo: true,
-          label: 'DEMO PAYMENT',
-          provider: 'vaahay-demo',
+          simulated: true,
+          label: 'SIMULATED_PAYMENT',
+          provider: 'none',
           amount: order.total,
           currency: 'INR',
         },
@@ -252,7 +374,7 @@ router.post('/initiate', requireAuth, async (req, res) => {
     return res.status(200).json({
       success: true,
       data: payment,
-      message: 'Demo payment initiated',
+      message: 'Simulated payment started. No money will be charged.',
     })
   } catch (err) {
     console.error('[payments/initiate]', err)
@@ -263,10 +385,13 @@ router.post('/initiate', requireAuth, async (req, res) => {
 router.post('/:id/confirm', requireAuth, async (req, res) => {
   try {
     const { id } = req.params
+    if (!isValidUuid(id)) {
+      return res.status(404).json({ success: false, message: 'Payment not found' })
+    }
 
     const { data: payment, error } = await supabase
       .from('payments')
-      .select('*, orders!inner(customer_id, total, status, payment_status)')
+      .select('*, orders!inner(customer_id, order_number, total, status, payment_status)')
       .eq('id', id)
       .single()
 
@@ -278,6 +403,17 @@ router.post('/:id/confirm', requireAuth, async (req, res) => {
       return res.status(403).json({ success: false, message: 'Not your payment' })
     }
 
+    if (!demoPaymentsAllowed()) {
+      return res.status(403).json({
+        success: false,
+        message: 'Simulated payment confirmation is disabled. No charge was made.',
+      })
+    }
+
+    if (payment.orders.status === 'CANCELLED') {
+      return res.status(422).json({ success: false, message: 'Cannot confirm payment for a cancelled order' })
+    }
+
     if (payment.status === 'SUCCESS' || payment.orders.payment_status === 'PAID') {
       return res.status(200).json({
         success: true,
@@ -286,8 +422,14 @@ router.post('/:id/confirm', requireAuth, async (req, res) => {
       })
     }
 
-    if (payment.status === 'FAILED' || payment.status === 'CANCELLED') {
+    if (payment.status === 'FAILED' || payment.status === 'CANCELLED' || payment.status === 'REFUNDED') {
       return res.status(422).json({ success: false, message: `Payment already ${payment.status}` })
+    }
+
+    // Reserve stock atomically BEFORE marking payment SUCCESS
+    const inv = await applyPaidInventory(payment.order_id)
+    if (!inv.ok) {
+      return res.status(409).json({ success: false, message: inv.message })
     }
 
     const { data: updated, error: updErr } = await supabase
@@ -296,8 +438,8 @@ router.post('/:id/confirm', requireAuth, async (req, res) => {
         status: 'SUCCESS',
         gateway_response: {
           ...(payment.gateway_response || {}),
-          demo: true,
-          label: 'DEMO PAYMENT',
+          simulated: true,
+          label: 'SIMULATED_PAYMENT',
           status: 'SUCCESS',
           confirmed_at: new Date().toISOString(),
         },
@@ -315,27 +457,26 @@ router.post('/:id/confirm', requireAuth, async (req, res) => {
       .from('orders')
       .update({
         payment_status: 'PAID',
-        payment_method: 'other',
+        payment_method: payment.method || 'other',
         status: 'CONFIRMED',
         updated_at: new Date().toISOString(),
       })
       .eq('id', payment.order_id)
 
-    await applyPaidInventory(payment.order_id)
+    await supabase
+      .from('order_items')
+      .update({ status: 'CONFIRMED' })
+      .eq('order_id', payment.order_id)
+      .eq('status', 'PLACED')
+
     await clearCustomerCart(req.user.profileId)
 
-    const { data: paidOrder } = await supabase
-      .from('orders')
-      .select('order_number')
-      .eq('id', payment.order_id)
-      .maybeSingle()
-
-    const orderNumber = paidOrder?.order_number || payment.order_id
+    const orderNumber = payment.orders.order_number || payment.order_id
 
     await notifyUser({
       userId: req.user.profileId,
       title: 'Payment successful',
-      message: `Payment successful for order #${orderNumber}.`,
+      message: `Simulated payment recorded for order #${orderNumber}.`,
       type: 'payment',
       data: { order_id: payment.order_id, order_number: orderNumber },
     })
@@ -350,7 +491,7 @@ router.post('/:id/confirm', requireAuth, async (req, res) => {
 
     await notifyAdmins({
       title: 'Payment received',
-      message: `Payment received for order #${orderNumber}.`,
+      message: `Simulated payment recorded for order #${orderNumber}.`,
       type: 'payment',
       data: { order_id: payment.order_id, order_number: orderNumber },
     })
@@ -358,7 +499,7 @@ router.post('/:id/confirm', requireAuth, async (req, res) => {
     return res.json({
       success: true,
       data: updated,
-      message: 'Demo payment SUCCESS — order paid',
+      message: 'Simulated payment recorded as paid. No money was charged.',
     })
   } catch (err) {
     console.error('[payments/confirm]', err)
@@ -369,10 +510,13 @@ router.post('/:id/confirm', requireAuth, async (req, res) => {
 router.post('/:id/fail', requireAuth, async (req, res) => {
   try {
     const { id } = req.params
+    if (!isValidUuid(id)) {
+      return res.status(404).json({ success: false, message: 'Payment not found' })
+    }
 
     const { data: payment, error } = await supabase
       .from('payments')
-      .select('*, orders!inner(customer_id)')
+      .select('*, orders!inner(customer_id, payment_status)')
       .eq('id', id)
       .single()
 
@@ -384,14 +528,32 @@ router.post('/:id/fail', requireAuth, async (req, res) => {
       return res.status(403).json({ success: false, message: 'Not your payment' })
     }
 
+    if (!demoPaymentsAllowed()) {
+      return res.status(403).json({
+        success: false,
+        message: 'Simulated payment failure is disabled.',
+      })
+    }
+
+    if (
+      payment.status === 'SUCCESS' ||
+      payment.status === 'REFUNDED' ||
+      payment.orders.payment_status === 'PAID'
+    ) {
+      return res.status(422).json({
+        success: false,
+        message: 'Cannot fail a payment that is already completed',
+      })
+    }
+
     await supabase
       .from('payments')
       .update({
         status: 'FAILED',
         gateway_response: {
           ...(payment.gateway_response || {}),
-          demo: true,
-          label: 'DEMO PAYMENT',
+          simulated: true,
+          label: 'SIMULATED_PAYMENT',
           status: 'FAILED',
           failed_at: new Date().toISOString(),
         },
@@ -400,10 +562,37 @@ router.post('/:id/fail', requireAuth, async (req, res) => {
 
     await supabase
       .from('orders')
-      .update({ payment_status: 'FAILED' })
+      .update({ status: 'CANCELLED', payment_status: 'FAILED', updated_at: new Date().toISOString() })
       .eq('id', payment.order_id)
 
-    return res.json({ success: true, message: 'Demo payment FAILED' })
+    await supabase
+      .from('order_items')
+      .update({ status: 'CANCELLED' })
+      .eq('order_id', payment.order_id)
+
+    // Remove provisional commissions & ledger entries for this failed unpaid order
+    const { data: failedItems } = await supabase
+      .from('order_items')
+      .select('id')
+      .eq('order_id', payment.order_id)
+    const { data: failedComms } = await supabase
+      .from('commissions')
+      .select('id')
+      .eq('order_id', payment.order_id)
+    const ledgerRefIds = [
+      ...(failedItems || []).map((i) => i.id),
+      ...(failedComms || []).map((c) => c.id),
+    ]
+    if (ledgerRefIds.length > 0) {
+      await supabase
+        .from('vendor_ledger')
+        .delete()
+        .in('reference_id', ledgerRefIds)
+        .in('type', ['SALE', 'COMMISSION'])
+    }
+    await supabase.from('commissions').delete().eq('order_id', payment.order_id)
+
+    return res.json({ success: true, message: 'Simulated payment was marked failed. No money was charged.' })
   } catch (err) {
     console.error('[payments/fail]', err)
     return res.status(500).json({ success: false, message: 'Internal server error' })
@@ -413,6 +602,21 @@ router.post('/:id/fail', requireAuth, async (req, res) => {
 router.get('/order/:orderId', requireAuth, async (req, res) => {
   try {
     const { orderId } = req.params
+    if (!isValidUuid(orderId)) {
+      return res.status(404).json({ success: false, message: 'Order not found' })
+    }
+
+    const { data: order, error: orderError } = await supabase
+      .from('orders')
+      .select('customer_id')
+      .eq('id', orderId)
+      .maybeSingle()
+
+    if (orderError) throw orderError
+    if (!order) return res.status(404).json({ success: false, message: 'Order not found' })
+    if (order.customer_id !== req.user.profileId && req.user.role !== 'super_admin') {
+      return res.status(403).json({ success: false, message: 'Not your order' })
+    }
 
     const { data, error } = await supabase
       .from('payments')

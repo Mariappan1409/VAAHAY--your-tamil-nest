@@ -1,84 +1,86 @@
+import { lazy, Suspense } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
-import { AdminLayout, MainLayout, VendorLayout } from '../components/layout'
+import MainLayout from '../components/layout/MainLayout'
+import LoadingSpinner from '../components/common/LoadingSpinner'
 import ProtectedRoute from './ProtectedRoute'
-
 import Home from '../pages/Home'
-import About from '../pages/About'
-import Shop from '../pages/Shop'
-import Categories from '../pages/Categories'
-import BecomeSeller from '../pages/BecomeSeller'
-import Contact from '../pages/Contact'
-import NotFound from '../pages/NotFound'
-import ProductDetail from '../pages/ProductDetail'
-import Cart from '../pages/Cart'
-import Wishlist from '../pages/Wishlist'
-import Checkout from '../pages/Checkout'
-import Addresses from '../pages/Addresses'
-import Profile from '../pages/Profile'
-import Notifications from '../pages/Notifications'
-import { Orders, OrderTracking } from '../pages/Orders'
 
-import {
-  Login,
-  Register,
-  ForgotPassword,
-  ResetPassword,
-  VerifyEmail,
-} from '../pages/Auth'
-import {
-  SellerLogin,
-  SellerRegister,
-  SellerBusinessDetails,
-  SellerKYC,
-  SellerApprovalStatus,
-} from '../pages/Seller'
-import {
-  AdminLogin,
-  AdminForgotPassword,
-  Overview,
-  Vendors,
-  VendorDetail,
-  VendorApplications,
-  VendorApplicationDetail,
-  Products,
-  ProductReview,
-  Categories as AdminCategories,
-  Orders as AdminOrders,
-  OrderDetail,
-  Inventory as AdminInventory,
-  Commissions,
-  Withdrawals,
-  Customers,
-  CustomerDetail,
-  Analytics,
-  Reviews,
-  Coupons,
-  BannersAdmin,
-  Content,
-  AdminNotifications,
-  Reports,
-  Settings,
-} from '../pages/Admin'
-import {
-  Dashboard as VendorDashboard,
-  Store as VendorStore,
-  Products as VendorProducts,
-  AddProduct,
-  Inventory as VendorInventory,
-  Orders as VendorOrders,
-  OrderDetail as VendorOrderDetail,
-  Customers as VendorCustomers,
-  Reviews as VendorReviews,
-  Coupons as VendorCoupons,
-  Analytics as VendorAnalytics,
-  Earnings as VendorEarnings,
-  Payouts as VendorPayouts,
-  Notifications as VendorNotifications,
-  Settings as VendorSettings,
-} from '../pages/Vendor'
+const AdminLayout = lazy(() => import('../components/layout/AdminLayout'))
+const VendorLayout = lazy(() => import('../components/layout/VendorLayout'))
+
+const About = lazy(() => import('../pages/About'))
+const Shop = lazy(() => import('../pages/Shop'))
+const Categories = lazy(() => import('../pages/Categories'))
+const BecomeSeller = lazy(() => import('../pages/BecomeSeller'))
+const Contact = lazy(() => import('../pages/Contact'))
+const NotFound = lazy(() => import('../pages/NotFound'))
+const ProductDetail = lazy(() => import('../pages/ProductDetail'))
+const Cart = lazy(() => import('../pages/Cart'))
+const Wishlist = lazy(() => import('../pages/Wishlist'))
+const Checkout = lazy(() => import('../pages/Checkout'))
+const Addresses = lazy(() => import('../pages/Addresses'))
+const Profile = lazy(() => import('../pages/Profile'))
+const Notifications = lazy(() => import('../pages/Notifications'))
+const Orders = lazy(() => import('../pages/Orders').then((m) => ({ default: m.Orders })))
+const OrderTracking = lazy(() => import('../pages/Orders').then((m) => ({ default: m.OrderTracking })))
+
+const Login = lazy(() => import('../pages/Auth').then((m) => ({ default: m.Login })))
+const Register = lazy(() => import('../pages/Auth').then((m) => ({ default: m.Register })))
+const ForgotPassword = lazy(() => import('../pages/Auth').then((m) => ({ default: m.ForgotPassword })))
+const ResetPassword = lazy(() => import('../pages/Auth').then((m) => ({ default: m.ResetPassword })))
+const VerifyEmail = lazy(() => import('../pages/Auth').then((m) => ({ default: m.VerifyEmail })))
+
+const SellerLogin = lazy(() => import('../pages/Seller').then((m) => ({ default: m.SellerLogin })))
+const SellerRegister = lazy(() => import('../pages/Seller').then((m) => ({ default: m.SellerRegister })))
+const SellerBusinessDetails = lazy(() => import('../pages/Seller').then((m) => ({ default: m.SellerBusinessDetails })))
+const SellerKYC = lazy(() => import('../pages/Seller').then((m) => ({ default: m.SellerKYC })))
+const SellerApprovalStatus = lazy(() => import('../pages/Seller').then((m) => ({ default: m.SellerApprovalStatus })))
+
+const AdminLogin = lazy(() => import('../pages/Admin/AdminLogin'))
+const AdminForgotPassword = lazy(() => import('../pages/Admin/AdminForgotPassword'))
+const Overview = lazy(() => import('../pages/Admin/Overview'))
+const Vendors = lazy(() => import('../pages/Admin/Vendors'))
+const VendorDetail = lazy(() => import('../pages/Admin/VendorDetail'))
+const VendorApplications = lazy(() => import('../pages/Admin/VendorApplications'))
+const VendorApplicationDetail = lazy(() => import('../pages/Admin/VendorApplicationDetail'))
+const Products = lazy(() => import('../pages/Admin/Products'))
+const ProductReview = lazy(() => import('../pages/Admin/ProductReview'))
+const AdminCategories = lazy(() => import('../pages/Admin/Categories'))
+const AdminOrders = lazy(() => import('../pages/Admin/Orders'))
+const OrderDetail = lazy(() => import('../pages/Admin/OrderDetail'))
+const AdminInventory = lazy(() => import('../pages/Admin/Inventory'))
+const Commissions = lazy(() => import('../pages/Admin/Commissions'))
+const Withdrawals = lazy(() => import('../pages/Admin/Withdrawals'))
+const Customers = lazy(() => import('../pages/Admin/Customers'))
+const CustomerDetail = lazy(() => import('../pages/Admin/CustomerDetail'))
+const Analytics = lazy(() => import('../pages/Admin/Analytics'))
+const Reviews = lazy(() => import('../pages/Admin/Reviews'))
+const Coupons = lazy(() => import('../pages/Admin/Coupons'))
+const BannersAdmin = lazy(() => import('../pages/Admin/BannersAdmin'))
+const Content = lazy(() => import('../pages/Admin/Content'))
+const AdminNotifications = lazy(() => import('../pages/Admin/AdminNotifications'))
+const Reports = lazy(() => import('../pages/Admin/Reports'))
+const Settings = lazy(() => import('../pages/Admin/Settings'))
+
+const VendorDashboard = lazy(() => import('../pages/Vendor/Dashboard'))
+const VendorProducts = lazy(() => import('../pages/Vendor/Products'))
+const AddProduct = lazy(() => import('../pages/Vendor/AddProduct'))
+const VendorInventory = lazy(() => import('../pages/Vendor/Inventory'))
+const VendorOrders = lazy(() => import('../pages/Vendor/Orders'))
+const VendorNotifications = lazy(() => import('../pages/Vendor/Notifications'))
+const VendorStore = lazy(() => import('../pages/Vendor/placeholders').then((m) => ({ default: m.Store })))
+const VendorOrderDetail = lazy(() => import('../pages/Vendor/Orders'))
+const VendorCustomers = lazy(() => import('../pages/Vendor/placeholders').then((m) => ({ default: m.Customers })))
+const VendorReviews = lazy(() => import('../pages/Vendor/placeholders').then((m) => ({ default: m.Reviews })))
+const VendorCoupons = lazy(() => import('../pages/Vendor/placeholders').then((m) => ({ default: m.Coupons })))
+const VendorAnalytics = lazy(() => import('../pages/Vendor/placeholders').then((m) => ({ default: m.Analytics })))
+const VendorEarnings = lazy(() => import('../pages/Vendor/placeholders').then((m) => ({ default: m.Earnings })))
+const VendorPayouts = lazy(() => import('../pages/Vendor/placeholders').then((m) => ({ default: m.Payouts })))
+const VendorSettings = lazy(() => import('../pages/Vendor/placeholders').then((m) => ({ default: m.Settings })))
 
 function AppRoutes() {
   return (
+    <Suspense fallback={<LoadingSpinner className="min-h-screen" label="Loading page" />}>
     <Routes>
       {/* Customer storefront */}
       <Route path="/" element={<MainLayout />}>
@@ -237,6 +239,7 @@ function AppRoutes() {
         <Route path="settings" element={<VendorSettings />} />
       </Route>
     </Routes>
+    </Suspense>
   )
 }
 

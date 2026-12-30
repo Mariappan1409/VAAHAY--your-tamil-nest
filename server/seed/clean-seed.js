@@ -18,6 +18,21 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 import { createClient } from '@supabase/supabase-js'
 import { SEED_PRODUCT_SKUS } from './seed-product-skus.js'
+import { assertDemoScriptAllowed } from './demo-guard.js'
+
+const DEMO_BANNER_TITLES = [
+  'Tamil Heritage Sale',
+  'Wellness Festival',
+  'New Vendors Welcome',
+]
+
+const DEMO_STORE_SLUGS = [
+  'nilgiri-botanics',
+  'kaveri-looms',
+  'dakshin-spices',
+  'eco-chettinad',
+  'tamil-heritage-crafts',
+]
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 dotenv.config({ path: path.resolve(__dirname, '../../.env') })
@@ -57,8 +72,48 @@ async function deleteWhereIn(table, column, ids, label) {
   return total
 }
 
+async function removeDemoBannersAndEmptyStores() {
+  const { data: banners, error: bannerError } = await supabase
+    .from('banners')
+    .select('id, title')
+    .in('title', DEMO_BANNER_TITLES)
+
+  if (bannerError) {
+    console.warn(`  ⚠ Banners: ${bannerError.message}`)
+  } else if (banners?.length) {
+    await deleteWhereIn('banners', 'id', banners.map((b) => b.id), 'demo banners')
+  } else {
+    console.log('  ✓ No seeded banners matched')
+  }
+
+  const { data: stores, error: storeError } = await supabase
+    .from('vendors')
+    .select('id, store_slug, store_name')
+    .in('store_slug', DEMO_STORE_SLUGS)
+
+  if (storeError) {
+    console.warn(`  ⚠ Demo stores: ${storeError.message}`)
+    return
+  }
+
+  for (const store of stores || []) {
+    const { count } = await supabase
+      .from('products')
+      .select('id', { count: 'exact', head: true })
+      .eq('vendor_id', store.id)
+
+    if (count > 0) {
+      console.log(`  • Kept ${store.store_slug} — ${count} product(s) are not part of the seed list`)
+      continue
+    }
+
+    await deleteWhereIn('vendors', 'id', [store.id], `empty demo store ${store.store_slug}`)
+  }
+}
+
 async function main() {
-  console.log('\n🧹 VAAHAY seed:clean — demo products only')
+  assertDemoScriptAllowed('seed:clean')
+  console.log('\n🧹 VAAHAY seed:clean — identified demo records only')
   console.log('═'.repeat(50))
   console.log(`Matching SKUs: ${SEED_PRODUCT_SKUS.length}`)
 
@@ -75,7 +130,8 @@ async function main() {
   const seeded = products || []
   if (seeded.length === 0) {
     console.log('\nNo seeded products found (already clean or never seeded).')
-    console.log('Tables and real marketplace data were left untouched.\n')
+    await removeDemoBannersAndEmptyStores()
+    console.log('Real products, profiles, and schema were left untouched.\n')
     return
   }
 
@@ -133,9 +189,12 @@ async function main() {
     }
   }
 
+  await removeDemoBannersAndEmptyStores()
+
   console.log('\n─'.repeat(25))
-  console.log('✅ Seeded demo products removed safely.')
-  console.log('   Vendors, profiles, categories, and non-seed products preserved.\n')
+  console.log('✅ Identified demo products, banners, and empty demo stores were removed.')
+  console.log('   Profiles, categories, schema, and any product outside the seed SKU list were preserved.')
+  console.log('   Demo login accounts are not deleted here. Remove them in Supabase Auth if you no longer need them.\n')
 }
 
 main().catch((err) => {
